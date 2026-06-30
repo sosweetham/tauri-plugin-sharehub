@@ -5,6 +5,16 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.1.1]
+
+### Fixed
+
+- Cap the transitive `time` dependency below 0.3.52. `time` 0.3.52 shipped a breaking
+  change to `Parsable::parse` in a patch release that fails to compile `cookie` 0.18.1
+  (pulled in via `tauri`'s desktop runtime), breaking any fresh dependency resolution
+  (CI, the publish verify, and consumers). Stated in `Cargo.toml` so the cap applies
+  everywhere, not just in a local lockfile.
+
 ## [0.1.0]
 
 Initial release.

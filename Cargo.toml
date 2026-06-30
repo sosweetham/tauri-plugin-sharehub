@@ -1,6 +1,6 @@
 [package]
 name = "tauri-plugin-sharehub"
-version = "0.1.0"
+version = "0.1.1"
 authors = ["SoSweetHam <sosweetham@gmail.com>"]
 license = "MIT"
 description = "Share content to and from Tauri 2 apps through the native OS share UI: share out (text/files) and receive shares in (text, links, images, files) as a share target. iOS, Android, macOS, Windows."
@@ -53,6 +53,14 @@ tokio = { version = "1", features = ["sync", "rt"] }
 # JSON Schema generation that feeds the schemars -> Zod codegen lane for guest-js.
 # Dev-only (the `gen` feature); consumers never compile it.
 schemars = { version = "0.8", optional = true }
+
+# Build-fix, not a real dependency we use. `time` 0.3.52 shipped a breaking change
+# to `Parsable::parse` in a PATCH release, which fails to compile `cookie` 0.18.1
+# (pulled in transitively via `tauri`'s desktop runtime). Cap below 0.3.52 until the
+# cookie/tauri chain tolerates it; `plist` needs >= 0.3.47. Stated here (not just in a
+# lockfile) so it applies to every fresh resolve -- CI, the publish verify, and any
+# consumer of this crate. Remove once the upstream chain compiles against time 0.3.52+.
+time = ">=0.3.47, <0.3.52"
 
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = "0.6"
