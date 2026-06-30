@@ -1,0 +1,323 @@
+package app.tauri.sharehub
+
+import android.app.Activity
+import android.content.ClipData
+import android.content.Intent
+import android.net.Uri
+import android.provider.OpenableColumns
+import android.webkit.WebView
+import androidx.activity.result.ActivityResult
+import androidx.core.content.FileProvider
+import app.tauri.annotation.ActivityCallback
+import app.tauri.annotation.Command
+import app.tauri.annotation.InvokeArg
+import app.tauri.annotation.TauriPlugin
+import app.tauri.plugin.Invoke
+import app.tauri.plugin.JSObject
+import app.tauri.plugin.Plugin
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
+import java.util.UUID
+
+@InvokeArg
+class ShareTextOptions {
+    lateinit var text: String
+    var mimeType: String = "text/plain"
+    var title: String? = null
+}
+
+@InvokeArg
+class ShareFileOptions {
+    lateinit var url: String
+    var mimeType: String = "*/*"
+    var title: String? = null
+}
+
+@TauriPlugin
+class SharehubPlugin(private val activity: Activity): Plugin(activity) {
+
+    // ----- Share OUT -----
+
+    /**
+     * Open the native sharing interface to share some text
+     */
+    @Command
+    fun shareText(invoke: Invoke) {
+        val args = invoke.parseArgs(ShareTextOptions::class.java)
+
+        val sendIntent = Intent().apply {
+            this.action = Intent.ACTION_SEND
+            this.type = args.mimeType
+            this.putExtra(Intent.EXTRA_TEXT, args.text)
+            this.putExtra(Intent.EXTRA_TITLE, args.title)
+        }
+
+        val shareIntent = Intent.createChooser(sendIntent, null)
+        startActivityForResult(invoke, shareIntent, "shareTextResult")
+    }
+
+    @ActivityCallback
+    private fun shareTextResult(invoke: Invoke, result: ActivityResult) {
+        if (result.resultCode == Activity.RESULT_CANCELED) {
+            invoke.reject("Share cancelled")
+            return
+        }
+        invoke.resolve()
+    }
+
+    /**
+     * Open the native sharing interface to share a file
+     */
+    @Command
+    fun shareFile(invoke: Invoke) {
+        val args = invoke.parseArgs(ShareFileOptions::class.java)
+
+        // Get the source file from the URL
+        val sourceFile = if (args.url.startsWith("file://")) {
+            File(Uri.parse(args.url).path!!)
+        } else {
+            File(args.url)
+        }
+
+        // Create a temporary file to store the data
+        val tempFile = File(activity.cacheDir, sourceFile.name)
+
+        // Copy the source file to the temporary file
+        sourceFile.inputStream().use { input ->
+            tempFile.outputStream().use { output ->
+                input.copyTo(output)
+            }
+        }
+
+        // Get the authority from the app's manifest
+        val authority = "${activity.packageName}.fileprovider"
+
+        // Create a content URI for the file
+        val contentUri = FileProvider.getUriForFile(activity, authority, tempFile)
+
+        val sendIntent = Intent().apply {
+            this.action = Intent.ACTION_SEND
+            this.type = args.mimeType
+            this.putExtra(Intent.EXTRA_STREAM, contentUri)
+            this.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            this.putExtra(Intent.EXTRA_TITLE, args.title)
+        }
+
+        // Android 10+ requires ClipData so the share sheet can show a preview thumbnail.
+        sendIntent.clipData = ClipData.newUri(activity.contentResolver, args.title ?: "", contentUri)
+
+        val shareIntent = Intent.createChooser(sendIntent, args.title)
+        startActivityForResult(invoke, shareIntent, "shareFileResult")
+    }
+
+    @ActivityCallback
+    private fun shareFileResult(invoke: Invoke, result: ActivityResult) {
+        if (result.resultCode == Activity.RESULT_CANCELED) {
+            invoke.reject("Share cancelled")
+            return
+        }
+        invoke.resolve()
+    }
+
+    // ----- Share IN (receive / share-target) -----
+
+    /** Launched from a share -> the SEND intent is the activity's launch intent. */
+    override fun load(webView: WebView) {
+        super.load(webView)
+        handleSendIntent(activity.intent)
+    }
+
+    /** Shared into while already running. */
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        handleSendIntent(intent)
+    }
+
+    private fun handleSendIntent(intent: Intent?) {
+        if (intent == null) return
+        // Guard against double-processing the same Intent object (load + onNewIntent).
+        if (intent.getBooleanExtra(CONSUMED_FLAG, false)) return
+
+        val items = when (intent.action) {
+            Intent.ACTION_SEND -> extractSend(intent)
+            Intent.ACTION_SEND_MULTIPLE -> extractSendMultiple(intent)
+            else -> return
+        }
+        if (items.isEmpty()) return
+        intent.putExtra(CONSUMED_FLAG, true)
+
+        ShareInbox.append(activity, items)
+        // Best-effort foreground nudge; the reliable path is the app's deep-link
+        // handler navigating to a share screen + calling getPendingShares.
+        try {
+            trigger("received", JSObject().apply { put("items", ShareInbox.read(activity)) })
+        } catch (_: Throwable) {
+        }
+    }
+
+    private fun extractSend(intent: Intent): List<JSONObject> {
+        val out = ArrayList<JSONObject>()
+        val stream = streamExtra(intent)
+        val text = intent.getStringExtra(Intent.EXTRA_TEXT)
+        if (stream != null) {
+            copyUri(stream)?.let { out.add(it) }
+        }
+        // A share can carry BOTH a stream and a caption (e.g. a photo with text, or a
+        // link with a preview image), so keep the text too rather than dropping it. With
+        // no stream the text IS the share (ACTION_SEND text/plain).
+        if (!text.isNullOrEmpty()) {
+            out.add(textItem(text))
+        }
+        return out
+    }
+
+    private fun extractSendMultiple(intent: Intent): List<JSONObject> {
+        return streamExtras(intent).mapNotNull { copyUri(it) }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun streamExtra(intent: Intent): Uri? =
+        intent.getParcelableExtra(Intent.EXTRA_STREAM) as? Uri
+
+    @Suppress("DEPRECATION")
+    private fun streamExtras(intent: Intent): List<Uri> =
+        intent.getParcelableArrayListExtra<Uri>(Intent.EXTRA_STREAM) ?: emptyList()
+
+    private fun textItem(text: String): JSONObject {
+        val trimmed = text.trim()
+        val isUrl =
+            (trimmed.startsWith("http://") || trimmed.startsWith("https://")) &&
+                !trimmed.contains(" ")
+        return JSONObject().apply {
+            put("id", UUID.randomUUID().toString())
+            put("kind", if (isUrl) "url" else "text")
+            put("text", text)
+            if (isUrl) put("url", trimmed)
+        }
+    }
+
+    /** Copies a `content://` stream into app storage while the read grant is alive. */
+    private fun copyUri(uri: Uri): JSONObject? {
+        val resolver = activity.contentResolver
+        val mime = resolver.getType(uri) ?: "application/octet-stream"
+
+        var name: String? = null
+        var size: Long = -1
+        resolver.query(uri, null, null, null, null)?.use { c ->
+            val nameIdx = c.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+            val sizeIdx = c.getColumnIndex(OpenableColumns.SIZE)
+            if (c.moveToFirst()) {
+                if (nameIdx >= 0) name = c.getString(nameIdx)
+                if (sizeIdx >= 0 && !c.isNull(sizeIdx)) size = c.getLong(sizeIdx)
+            }
+        }
+
+        val id = UUID.randomUUID().toString()
+        val ext = name?.substringAfterLast('.', "")?.takeIf { it.isNotEmpty() } ?: mimeExt(mime)
+        val fileName = if (ext != null) "$id.$ext" else id
+
+        val dir = ShareInbox.dir(activity).apply { mkdirs() }
+        val dest = File(dir, fileName)
+        val copied =
+            resolver.openInputStream(uri)?.use { input ->
+                dest.outputStream().use { output -> input.copyTo(output) }
+                true
+            } ?: false
+        if (!copied) return null
+
+        val kind = if (mime.startsWith("image/")) "image" else "file"
+        return JSONObject().apply {
+            put("id", id)
+            put("kind", kind)
+            put("name", name ?: fileName)
+            put("mimeType", mime)
+            put("size", if (size >= 0) size else dest.length())
+            put("file", fileName)
+        }
+    }
+
+    private fun mimeExt(mime: String): String? = when (mime) {
+        "image/jpeg" -> "jpg"
+        "image/png" -> "png"
+        "image/gif" -> "gif"
+        "image/webp" -> "webp"
+        "image/heic" -> "heic"
+        "application/pdf" -> "pdf"
+        "text/plain" -> "txt"
+        else -> null
+    }
+
+    @Command
+    fun getPendingShares(invoke: Invoke) {
+        invoke.resolve(JSObject().apply { put("items", ShareInbox.read(activity)) })
+    }
+
+    @Command
+    fun clearPendingShares(invoke: Invoke) {
+        ShareInbox.clear(activity)
+        invoke.resolve()
+    }
+
+    companion object {
+        private const val CONSUMED_FLAG = "__sharehub_consumed"
+    }
+}
+
+/**
+ * Durable inbound-share queue under `filesDir/sharehub/`. The manifest stores a
+ * relative `file` per blob; reads rewrite that to an absolute `path` for the Rust
+ * bridge, which then streams the bytes itself.
+ */
+private object ShareInbox {
+    private const val DIR = "sharehub"
+    private const val MANIFEST = "manifest.json"
+
+    fun dir(activity: Activity): File = File(activity.filesDir, DIR)
+
+    private fun manifestFile(activity: Activity): File = File(dir(activity), MANIFEST)
+
+    @Synchronized
+    fun append(activity: Activity, items: List<JSONObject>) {
+        val arr = readRaw(activity)
+        items.forEach { arr.put(it) }
+        write(activity, arr)
+    }
+
+    @Synchronized
+    fun read(activity: Activity): JSONArray {
+        val raw = readRaw(activity)
+        val base = dir(activity)
+        val out = JSONArray()
+        for (i in 0 until raw.length()) {
+            val item = JSONObject(raw.getJSONObject(i).toString())
+            val file = item.optString("file", "")
+            if (file.isNotEmpty()) {
+                item.put("path", File(base, file).absolutePath)
+                item.remove("file")
+            }
+            out.put(item)
+        }
+        return out
+    }
+
+    @Synchronized
+    fun clear(activity: Activity) {
+        dir(activity).deleteRecursively()
+    }
+
+    private fun readRaw(activity: Activity): JSONArray {
+        val f = manifestFile(activity)
+        if (!f.exists()) return JSONArray()
+        return try {
+            JSONObject(f.readText()).optJSONArray("items") ?: JSONArray()
+        } catch (_: Throwable) {
+            JSONArray()
+        }
+    }
+
+    private fun write(activity: Activity, items: JSONArray) {
+        dir(activity).mkdirs()
+        manifestFile(activity).writeText(JSONObject().put("items", items).toString())
+    }
+}

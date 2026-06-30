@@ -1,0 +1,21 @@
+"$schema" = "schemas/schema.json"
+[default]
+description = """
+This permission set configures which
+sharehub features are exposed by default.
+
+#### Granted Permissions
+
+It allows access to all share commands: sharing content out
+(`share_text`, `share_file`) and consuming inbound shares
+(`get_pending_shares`, `read_shared_item`, `clear_pending_shares`).
+
+"""
+
+permissions = [
+  "allow-share-text",
+  "allow-share-file",
+  "allow-get-pending-shares",
+  "allow-read-shared-item",
+  "allow-clear-pending-shares",
+]

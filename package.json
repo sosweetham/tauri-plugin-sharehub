@@ -1,0 +1,64 @@
+{
+  "name": "@sosweetham/tauri-plugin-sharehub-api",
+  "version": "0.1.0",
+  "description": "Share content to and from Tauri 2 apps through the native OS share UI: share out (text/files) and receive shares in (text, links, images, files) as a share target. iOS, Android, macOS, Windows.",
+  "license": "MIT",
+  "author": "SoSweetHam <sosweetham@gmail.com>",
+  "type": "module",
+  "types": "./dist-js/index.d.ts",
+  "main": "./dist-js/index.cjs",
+  "module": "./dist-js/index.js",
+  "exports": {
+    "types": "./dist-js/index.d.ts",
+    "import": "./dist-js/index.js",
+    "require": "./dist-js/index.cjs"
+  },
+  "files": [
+    "dist-js",
+    "README.md",
+    "LICENSE"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/sosweetham/tauri-plugin-sharehub.git"
+  },
+  "homepage": "https://github.com/sosweetham/tauri-plugin-sharehub#readme",
+  "bugs": {
+    "url": "https://github.com/sosweetham/tauri-plugin-sharehub/issues"
+  },
+  "keywords": [
+    "tauri",
+    "tauri-plugin",
+    "share",
+    "share-target",
+    "share-sheet",
+    "ios",
+    "android",
+    "macos",
+    "windows"
+  ],
+  "engines": {
+    "node": ">=18"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "scripts": {
+    "build": "rollup -c",
+    "check-types": "tsc --noEmit",
+    "prepack": "pnpm build",
+    "prepare": "pnpm build",
+    "generate-types": "node scripts/gen-zod.mjs"
+  },
+  "dependencies": {
+    "@tauri-apps/api": ">=2.0.0",
+    "zod": "^3.23.0"
+  },
+  "devDependencies": {
+    "@rollup/plugin-typescript": "^11.1.6",
+    "json-schema-to-zod": "^2.6.0",
+    "rollup": "^4.9.6",
+    "tslib": "^2.6.2",
+    "typescript": "^5.3.3"
+  }
+}

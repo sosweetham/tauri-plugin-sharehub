@@ -1,0 +1,168 @@
+name: CI
+
+# Runs on every push and pull request. Three concerns are split into
+# independent jobs so a failure points straight at the layer that broke:
+#   - rust:          format + lint + tests across the three desktop OSes
+#   - ios-build:     cross-compile the crate for the iOS target (macOS only)
+#   - android-build: cross-compile the crate for the Android target (best-effort)
+#   - js:            type-check + build the guest-js (@sosweetham/...-api) package
+on:
+  push:
+  pull_request:
+
+# Cancel superseded runs on the same ref so a rapid push series doesn't pile up.
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  # ---------------------------------------------------------------------------
+  # Rust: fmt + clippy (incl. the dev-only `gen` feature) + tests on all three
+  # desktop platforms. The macOS/Windows legs cover the objc2 / windows-rs
+  # target-gated code that never compiles on Linux.
+  # ---------------------------------------------------------------------------
+  rust:
+    name: Rust (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install Tauri system dependencies (Linux)
+        # Tauri 2.x's desktop runtime links webkit2gtk + libsoup 3.x on Linux;
+        # without these even `cargo clippy`/`cargo test` fail at the pkg-config
+        # probe for `webkit2gtk-4.1`. macOS/Windows ship their webview natively.
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            libwebkit2gtk-4.1-dev \
+            libsoup-3.0-dev \
+            libssl-dev \
+            libgtk-3-dev \
+            libayatana-appindicator3-dev \
+            librsvg2-dev
+
+      - name: Setup Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+
+      - name: Cache cargo registry + target
+        uses: Swatinem/rust-cache@v2
+
+      - name: Check formatting
+        run: cargo fmt --all -- --check
+
+      - name: Clippy (default features)
+        run: cargo clippy --all-targets -- -D warnings
+
+      - name: Clippy (gen feature)
+        # The `gen` feature pulls in schemars + the schema-emitting bin; lint it
+        # too so the codegen lane never rots.
+        run: cargo clippy --features gen --all-targets -- -D warnings
+
+      - name: Test
+        run: cargo test --all
+
+  # ---------------------------------------------------------------------------
+  # iOS cross-compile. The iOS SDK ships with the macOS runners, so the crate
+  # (incl. its objc2 mobile glue) builds for the device target without extra
+  # tooling.
+  # ---------------------------------------------------------------------------
+  ios-build:
+    name: iOS build (aarch64-apple-ios)
+    runs-on: macos-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Add iOS target
+        run: rustup target add aarch64-apple-ios
+
+      - name: Cache cargo registry + target
+        uses: Swatinem/rust-cache@v2
+
+      - name: Build for iOS
+        run: cargo build --target aarch64-apple-ios
+
+  # ---------------------------------------------------------------------------
+  # Android cross-compile. Building for the Android target needs the NDK so the
+  # bundled C dependencies can find a cross linker/sysroot. That setup is heavy
+  # and occasionally flaky on CI, so this leg is best-effort: it installs the
+  # NDK and points cargo at it, but `continue-on-error` keeps a transient NDK
+  # hiccup from blocking PRs. If you want this hard-gated, drop the flag and
+  # rely on the explicit NDK setup below.
+  # ---------------------------------------------------------------------------
+  android-build:
+    name: Android build (aarch64-linux-android)
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Add Android target
+        run: rustup target add aarch64-linux-android
+
+      - name: Setup Android NDK
+        # Provides $ANDROID_NDK_ROOT used by the linker config below. Pin a
+        # recent LTS NDK; bump as Tauri's minimums move.
+        uses: nttld/setup-ndk@v1
+        with:
+          ndk-version: r26d
+
+      - name: Cache cargo registry + target
+        uses: Swatinem/rust-cache@v2
+
+      - name: Build for Android
+        # Point cargo at the NDK's clang for the Android linker. cargo-ndk would
+        # wrap this for us, but the env-var route keeps the job dependency-light.
+        env:
+          CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER: ${{ env.ANDROID_NDK_ROOT }}/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android24-clang
+        run: cargo build --target aarch64-linux-android
+
+  # ---------------------------------------------------------------------------
+  # JS / guest-js: type-check then build the published API package. The build
+  # is rollup (the package's `build` script) and exercises the same path that
+  # `prepack` runs at publish time.
+  # ---------------------------------------------------------------------------
+  js:
+    name: JS (guest-js)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 10
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Type-check
+        run: pnpm check-types
+
+      - name: Build
+        run: pnpm build

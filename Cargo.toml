@@ -1,0 +1,81 @@
+[package]
+name = "tauri-plugin-sharehub"
+version = "0.1.0"
+authors = ["SoSweetHam <sosweetham@gmail.com>"]
+license = "MIT"
+description = "Share content to and from Tauri 2 apps through the native OS share UI: share out (text/files) and receive shares in (text, links, images, files) as a share target. iOS, Android, macOS, Windows."
+edition = "2021"
+rust-version = "1.77.2"
+readme = "README.md"
+repository = "https://github.com/sosweetham/tauri-plugin-sharehub"
+# crates.io: max 5 keywords, only [a-z0-9-_], must start with a letter, <=20 chars each.
+keywords = ["tauri", "tauri-plugin", "share", "share-target", "ios"]
+categories = ["api-bindings"]
+exclude = [
+  "/examples",
+  "/dist-js",
+  "/guest-js",
+  "/node_modules",
+  "/.tauri",
+  "/ios/.build",
+  "/ios/.tauri",
+  "/android/build",
+  "/android/.gradle",
+  "/android/.tauri",
+  "package.json",
+  "pnpm-lock.yaml",
+  "tsconfig.json",
+  "tsconfig.base.json",
+  "rollup.config.js",
+  "eslint.config.js",
+]
+links = "tauri-plugin-sharehub"
+
+[features]
+# Enables the schema-emitting binary used by `pnpm generate-types` (schemars -> Zod).
+# Off by default so normal library builds (and consumers) never compile schemars.
+gen = ["dep:schemars"]
+
+# Dev tool: prints the inbound SharePayload JSON Schema to stdout for the Zod codegen.
+[[bin]]
+name = "sharehub-gen-schema"
+path = "src/bin/gen_schema.rs"
+required-features = ["gen"]
+
+[dependencies]
+tauri = { version = "2" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+serde_repr = "0.1"
+thiserror = "2"
+log = "0.4"
+tokio = { version = "1", features = ["sync", "rt"] }
+# JSON Schema generation that feeds the schemars -> Zod codegen lane for guest-js.
+# Dev-only (the `gen` feature); consumers never compile it.
+schemars = { version = "0.8", optional = true }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = "0.6"
+objc2-core-foundation = "0.3"
+objc2-foundation = { version = "0.3", features = ["NSString"] }
+objc2-app-kit = { version = "0.3", features = [
+  "NSSharingService",
+  "NSView",
+  "NSResponder",
+] }
+
+[target.'cfg(target_os = "windows")'.dependencies]
+windows = { version = "0.61", features = [
+  "ApplicationModel_DataTransfer",
+  "Foundation",
+  "Foundation_Collections",
+  "Storage",
+  "Storage_Streams",
+  "Win32_System_WinRT",
+  "Win32_UI_Shell",
+  "Win32_UI_WindowsAndMessaging",
+] }
+windows-collections = "0.2"
+
+[build-dependencies]
+tauri-plugin = { version = "2", features = ["build"] }

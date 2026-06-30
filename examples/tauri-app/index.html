@@ -1,0 +1,47 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1.0, viewport-fit=cover"
+    />
+    <title>Sharehub Example</title>
+  </head>
+  <body>
+    <main class="app">
+      <h1>tauri-plugin-sharehub</h1>
+      <p class="sub">
+        Bidirectional share demo: share content <strong>out</strong> to other
+        apps, and receive shares <strong>in</strong> as a share target.
+      </p>
+
+      <section>
+        <h2>Share out</h2>
+        <div class="row">
+          <button id="share-text">Share text</button>
+          <button id="share-file">Share file</button>
+        </div>
+      </section>
+
+      <section>
+        <h2>Receive in</h2>
+        <div class="row">
+          <button id="refresh">Refresh pending</button>
+          <button id="read-first">Read first item</button>
+          <button id="clear">Clear</button>
+        </div>
+        <ul id="items" class="items">
+          <li class="empty">No pending shares.</li>
+        </ul>
+      </section>
+
+      <section>
+        <h2>Log</h2>
+        <pre id="log" class="log"></pre>
+      </section>
+    </main>
+
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

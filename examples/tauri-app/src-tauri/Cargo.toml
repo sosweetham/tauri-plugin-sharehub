@@ -1,0 +1,20 @@
+[package]
+name = "tauri-plugin-sharehub-example"
+version = "0.1.0"
+description = "Standalone example of tauri-plugin-sharehub (share out + receive in)."
+edition = "2021"
+rust-version = "1.77.2"
+license = "MIT"
+publish = false
+
+[lib]
+name = "tauri_plugin_sharehub_example_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2.5", default-features = false, features = [] }
+
+[dependencies]
+tauri = { version = "2.10", features = [] }
+tauri-plugin-sharehub = { path = "../../.." }
+tauri-plugin-deep-link = "2"
