@@ -25,7 +25,11 @@ folder is a copyable template for that target.
    `com.apple.security.application-groups` entry (`group.<your.bundle.id>`) in the host
    app's entitlements **and** `ShareExt.entitlements`, and register that App Group on
    your Apple Developer account so the provisioning profiles include it. A mismatch (or
-   an unregistered group) yields an empty container at runtime — the #1 gotcha.
+   an unregistered group) yields an empty container at runtime — the #1 gotcha. iOS has
+   no runtime API to read an extension's own entitlement, so also set the
+   `SharehubAppGroup` key in this extension's `Info.plist` to that same group id. (The
+   host app reads it from its own Info.plist too, but falls back to the
+   `group.<bundle id>` convention, so it only needs the key for a non-conventional group.)
 
 3. **Set your URL scheme.** In `ShareViewController.swift` set `appScheme` to your
    app's custom scheme (the one your `tauri-plugin-deep-link` config registers). The

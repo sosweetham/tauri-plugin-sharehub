@@ -5,6 +5,16 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.1.3]
+
+### Fixed
+
+- iOS now builds. The inbound App Group was discovered through `SecTaskCreateFromSelf` /
+  `SecTaskCopyValueForEntitlement`, which are macOS-only and fail to compile for iOS
+  ("cannot find ... in scope"). The App Group is now resolved from config instead: a
+  `SharehubAppGroup` key in the host app's Info.plist, or the `group.<bundle id>`
+  convention. The iOS Share Extension template reads the same `SharehubAppGroup` key.
+
 ## [0.1.2]
 
 ### Fixed

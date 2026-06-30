@@ -14,6 +14,11 @@
 	<string>$(MARKETING_VERSION)</string>
 	<key>CFBundleVersion</key>
 	<string>$(CURRENT_PROJECT_VERSION)</string>
+	<!-- The App Group this extension shares with the host app. iOS extensions can't read
+	     their own entitlement at runtime, so sharehub reads the group id from here. Set it
+	     to the SAME group as the host app (e.g. group.your.bundle.id). -->
+	<key>SharehubAppGroup</key>
+	<string>group.your.bundle.id</string>
 	<key>NSExtension</key>
 	<dict>
 		<key>NSExtensionPointIdentifier</key>

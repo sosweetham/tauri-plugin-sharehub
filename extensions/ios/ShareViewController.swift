@@ -16,7 +16,6 @@
 
 import Foundation
 import UIKit
-import Security
 
 class ShareViewController: UIViewController {
 
@@ -51,10 +50,11 @@ class ShareViewController: UIViewController {
   // MARK: - App Group container
 
   private func appGroupIdentifier() -> String? {
-    guard let task = SecTaskCreateFromSelf(nil) else { return nil }
-    let key = "com.apple.security.application-groups" as CFString
-    let value = SecTaskCopyValueForEntitlement(task, key, nil)
-    return (value as? [String])?.first
+    // iOS extensions can't read their own entitlements at runtime (SecTask* is
+    // macOS-only), and the extension's bundle id differs from the host app's, so the
+    // App Group must be declared explicitly: set `SharehubAppGroup` in THIS extension's
+    // Info.plist to the same group as the host app (e.g. `group.com.example.app`).
+    Bundle.main.object(forInfoDictionaryKey: "SharehubAppGroup") as? String
   }
 
   private func sharesDir() -> URL? {

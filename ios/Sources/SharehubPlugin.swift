@@ -6,7 +6,6 @@ import WebKit
 import SwiftUI
 import UIKit
 import Foundation
-import Security
 
 struct SharePosition: Decodable {
   let x: Double
@@ -126,17 +125,25 @@ class SharehubPlugin: Plugin {
 }
 
 /// Reads/clears the inbound share queue the Share Extension drops into the shared
-/// App Group container. The plugin discovers the App Group from the host app's own
-/// `com.apple.security.application-groups` entitlement, so it stays app-agnostic.
+/// App Group container. iOS has no public API to read the app's own entitlements at
+/// runtime (the `SecTask*` calls are macOS-only), so the App Group is resolved from
+/// config rather than the entitlement.
 enum ShareInbox {
   static let dirName = "sharehub"
   static let manifestName = "manifest.json"
 
+  /// Resolve the App Group container id:
+  ///   1. an explicit `SharehubAppGroup` string in the host app's Info.plist, else
+  ///   2. the `group.<bundle id>` convention (the common single-app Tauri setup).
   static func appGroupIdentifier() -> String? {
-    guard let task = SecTaskCreateFromSelf(nil) else { return nil }
-    let key = "com.apple.security.application-groups" as CFString
-    let value = SecTaskCopyValueForEntitlement(task, key, nil)
-    if let groups = value as? [String] { return groups.first }
+    if let configured = Bundle.main.object(forInfoDictionaryKey: "SharehubAppGroup")
+      as? String, !configured.isEmpty
+    {
+      return configured
+    }
+    if let bundleId = Bundle.main.bundleIdentifier, !bundleId.isEmpty {
+      return "group.\(bundleId)"
+    }
     return nil
   }
 

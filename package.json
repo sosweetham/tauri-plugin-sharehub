@@ -1,6 +1,6 @@
 {
   "name": "@sosweetham/tauri-plugin-sharehub-api",
-  "version": "0.1.2",
+  "version": "0.1.3",
   "description": "Share content to and from Tauri 2 apps through the native OS share UI: share out (text/files) and receive shares in (text, links, images, files) as a share target. iOS, Android, macOS, Windows.",
   "license": "MIT",
   "author": "SoSweetHam <sosweetham@gmail.com>",
