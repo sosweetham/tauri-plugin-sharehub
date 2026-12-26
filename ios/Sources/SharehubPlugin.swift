@@ -30,6 +30,15 @@ class SharehubPlugin: Plugin {
     self.webview = webview
   }
 
+  /// UIKit ignores a second sheet while one is open, and then the call would never finish.
+  private func present(_ sheet: UIViewController, _ invoke: Invoke) {
+    guard let parent = manager.viewController, parent.presentedViewController == nil else {
+      invoke.reject("Another sheet is already open")
+      return
+    }
+    parent.present(sheet, animated: true, completion: nil)
+  }
+
   @objc func shareText(_ invoke: Invoke) throws {
     let args = try invoke.parseArgs(ShareOptions.self)
 
@@ -57,7 +66,7 @@ class SharehubPlugin: Plugin {
         }
       }
 
-      self.manager.viewController?.present(activityViewController, animated: true, completion: nil)
+      self.present(activityViewController, invoke)
     }
   }
 
@@ -99,7 +108,7 @@ class SharehubPlugin: Plugin {
         }
       }
 
-      self.manager.viewController?.present(activityViewController, animated: true, completion: nil)
+      self.present(activityViewController, invoke)
     }
   }
 
