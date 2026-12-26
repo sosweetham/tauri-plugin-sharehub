@@ -227,7 +227,8 @@ class SharehubPlugin(private val activity: Activity): Plugin(activity) {
     /** Launched from a share -> the SEND intent is the activity's launch intent. */
     override fun load(webView: WebView) {
         super.load(webView)
-        handleSendIntent(activity.intent)
+        val intents = EarlyIntents.take(activity) ?: listOfNotNull(activity.intent)
+        intents.forEach { handleSendIntent(it) }
     }
 
     /** Shared into while already running. */
