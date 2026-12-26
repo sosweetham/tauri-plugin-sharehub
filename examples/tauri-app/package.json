@@ -11,7 +11,7 @@
   },
   "dependencies": {
     "@tauri-apps/api": "^2.0.0",
-    "@sosweetham/tauri-plugin-sharehub-api": "file:../.."
+    "@sosweetham/tauri-plugin-sharehub-api": "link:../.."
   },
   "devDependencies": {
     "@tauri-apps/cli": "^2.0.0",

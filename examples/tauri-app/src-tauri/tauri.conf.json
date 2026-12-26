@@ -1,6 +1,6 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "tauri-plugin-sharehub-example",
+  "productName": "Sharehub",
   "version": "0.1.0",
   "identifier": "com.sosweetham.sharehub.example",
   "build": {
@@ -19,15 +19,25 @@
         "fullscreen": false,
         "height": 800,
         "resizable": true,
-        "title": "Sharehub Example",
+        "title": "Sharehub",
         "width": 480
       }
     ]
   },
   "plugins": {
     "deep-link": {
+      "mobile": [
+        {
+          "scheme": [
+            "sharehub-example"
+          ],
+          "appLink": false
+        }
+      ],
       "desktop": {
-        "schemes": ["sharehub-example"]
+        "schemes": [
+          "sharehub-example"
+        ]
       }
     }
   },
