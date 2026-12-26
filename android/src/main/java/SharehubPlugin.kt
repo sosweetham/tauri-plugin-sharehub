@@ -2,6 +2,7 @@ package app.tauri.sharehub
 
 import android.app.Activity
 import android.content.ClipData
+import android.content.ContentResolver
 import android.content.Intent
 import android.net.Uri
 import android.provider.OpenableColumns
@@ -218,6 +219,10 @@ class SharehubPlugin(private val activity: Activity): Plugin(activity) {
 
     /** Copies a `content://` stream into app storage while the read grant is alive. */
     private fun copyUri(uri: Uri): JSONObject? {
+        if (isPrivate(uri)) {
+            Logger.warn(getLogTag(), "ignored a shared item that points at this app's own files")
+            return null
+        }
         val resolver = activity.contentResolver
         val mime = resolver.getType(uri) ?: "application/octet-stream"
 
@@ -255,6 +260,29 @@ class SharehubPlugin(private val activity: Activity): Plugin(activity) {
             put("file", fileName)
         }
     }
+
+    /**
+     * Any app can send an intent whose stream points at our own private files, and we are
+     * allowed to read those. Without this check it could make the app take in, and perhaps
+     * upload, its own databases. What this plugin itself put up for sharing is fine, so that
+     * sharing from the app to itself works.
+     */
+    private fun isPrivate(uri: Uri): Boolean = when (uri.scheme) {
+        ContentResolver.SCHEME_FILE -> {
+            val path = File(uri.path ?: "").canonicalPath
+            listOfNotNull(activity.dataDir(), activity.externalCacheDir?.parentFile)
+                .any { path.startsWith(it.canonicalPath + File.separator) }
+        }
+        ContentResolver.SCHEME_CONTENT -> {
+            val authority = uri.authority?.substringAfterLast('@') ?: ""
+            val owner = activity.packageManager.resolveContentProvider(authority, 0)?.packageName
+            val path = uri.path ?: ""
+            owner == activity.packageName && !(path.contains("/$OUTBOX/") && !path.contains(".."))
+        }
+        else -> false
+    }
+
+    private fun Activity.dataDir(): File = File(applicationInfo.dataDir)
 
     private fun mimeExt(mime: String): String? = when (mime) {
         "image/jpeg" -> "jpg"
