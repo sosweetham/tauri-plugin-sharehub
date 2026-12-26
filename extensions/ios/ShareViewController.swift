@@ -16,6 +16,7 @@
 
 import Foundation
 import UIKit
+import UniformTypeIdentifiers
 
 class ShareViewController: UIViewController {
 
@@ -26,7 +27,7 @@ class ShareViewController: UIViewController {
   private let dirName = "sharehub"
   private let manifestName = "manifest.json"
 
-  // Common UTI identifiers (raw strings keep this iOS 13+ safe, no UTType gating).
+  // Common UTI identifiers.
   private let kImage = "public.image"
   private let kFileURL = "public.file-url"
   private let kURL = "public.url"
@@ -70,22 +71,26 @@ class ShareViewController: UIViewController {
   // MARK: - Pipeline
 
   private func process() {
-    guard let dir = sharesDir() else { return finish() }
+    guard let dir = sharesDir() else {
+      NSLog("[sharehub] no App Group container: check SharehubAppGroup and the entitlements")
+      return finish()
+    }
 
     let providers =
       (extensionContext?.inputItems as? [NSExtensionItem])?
       .flatMap { $0.attachments ?? [] } ?? []
 
-    var collected: [[String: Any]] = []
+    // By position, because the items finish loading in any order.
+    var collected: [Int: [String: Any]] = [:]
     let lock = NSLock()
     let group = DispatchGroup()
 
-    for provider in providers {
+    for (index, provider) in providers.enumerated() {
       group.enter()
       handle(provider, dir: dir) { item in
         if let item = item {
           lock.lock()
-          collected.append(item)
+          collected[index] = item
           lock.unlock()
         }
         group.leave()
@@ -93,7 +98,7 @@ class ShareViewController: UIViewController {
     }
 
     group.notify(queue: .main) {
-      self.appendManifest(collected, dir: dir)
+      self.appendManifest(collected.sorted { $0.key < $1.key }.map { $0.value }, dir: dir)
       self.openApp()
       DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { self.finish() }
     }
@@ -104,13 +109,13 @@ class ShareViewController: UIViewController {
   ) {
     if provider.hasItemConformingToTypeIdentifier(kImage) {
       provider.loadItem(forTypeIdentifier: kImage, options: nil) { item, _ in
-        completion(self.copyBlob(item, dir: dir, kind: "image"))
+        completion(self.copyBlob(item, type: self.type(of: provider, .image), dir: dir, kind: "image"))
       }
       return
     }
     if provider.hasItemConformingToTypeIdentifier(kFileURL) {
       provider.loadItem(forTypeIdentifier: kFileURL, options: nil) { item, _ in
-        completion(self.copyBlob(item, dir: dir, kind: "file"))
+        completion(self.copyBlob(item, type: nil, dir: dir, kind: "file"))
       }
       return
     }
@@ -136,7 +141,20 @@ class ShareViewController: UIViewController {
       }
       return
     }
+    // Videos from Photos, and apps that hand over a document without a file URL.
+    if let type = type(of: provider, .data) {
+      provider.loadFileRepresentation(forTypeIdentifier: type.identifier) { url, _ in
+        completion(self.copyBlob(url, type: type, dir: dir, kind: "file"))
+      }
+      return
+    }
     completion(nil)
+  }
+
+  /// The provider's own type of a kind, such as `public.png` for `.image`.
+  private func type(of provider: NSItemProvider, _ kind: UTType) -> UTType? {
+    provider.registeredTypeIdentifiers.lazy.compactMap { UTType($0) }
+      .first { $0.conforms(to: kind) }
   }
 
   // MARK: - Item builders
@@ -152,45 +170,39 @@ class ShareViewController: UIViewController {
   }
 
   /// Copies an image/file provider payload (URL / Data / UIImage) into the App Group.
-  private func copyBlob(_ item: Any?, dir: URL, kind: String) -> [String: Any]? {
+  private func copyBlob(_ item: Any?, type: UTType?, dir: URL, kind: String) -> [String: Any]? {
     let id = UUID().uuidString
 
-    func write(_ data: Data, name: String, mime: String) -> [String: Any] {
+    func save(name: String, type: UTType?, write: (URL) throws -> Void) -> [String: Any]? {
       let ext = (name as NSString).pathExtension
       let file = ext.isEmpty ? id : "\(id).\(ext)"
       let dest = dir.appendingPathComponent(file)
-      try? data.write(to: dest)
-      return [
-        "id": id, "kind": kind, "name": name, "mimeType": mime,
-        "size": (try? dest.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? data.count,
-        "file": file,
+      guard (try? write(dest)) != nil else { return nil }
+      var saved: [String: Any] = [
+        "id": id, "kind": kind, "name": name, "file": file,
+        "mimeType": type?.preferredMIMEType ?? "application/octet-stream",
       ]
+      if let size = try? dest.resourceValues(forKeys: [.fileSizeKey]).fileSize {
+        saved["size"] = size
+      }
+      return saved
     }
 
     if let url = item as? URL ?? (item as? NSURL) as URL? {
-      guard let data = try? Data(contentsOf: url) else { return nil }
-      return write(data, name: url.lastPathComponent, mime: mimeForExtension(url.pathExtension))
+      // Copy the file, do not load it: iOS ends an extension that uses much memory, and one
+      // video is enough for that.
+      return save(
+        name: url.lastPathComponent, type: UTType(filenameExtension: url.pathExtension) ?? type
+      ) { try FileManager.default.copyItem(at: url, to: $0) }
     }
     if let image = item as? UIImage, let data = image.jpegData(compressionQuality: 0.95) {
-      return write(data, name: "\(id).jpg", mime: "image/jpeg")
+      return save(name: "\(id).jpg", type: .jpeg) { try data.write(to: $0) }
     }
     if let data = item as? Data {
-      return write(data, name: id, mime: "application/octet-stream")
+      let ext = type?.preferredFilenameExtension
+      return save(name: ext.map { "\(id).\($0)" } ?? id, type: type) { try data.write(to: $0) }
     }
     return nil
-  }
-
-  private func mimeForExtension(_ ext: String) -> String {
-    switch ext.lowercased() {
-    case "jpg", "jpeg": return "image/jpeg"
-    case "png": return "image/png"
-    case "gif": return "image/gif"
-    case "webp": return "image/webp"
-    case "heic": return "image/heic"
-    case "pdf": return "application/pdf"
-    case "txt": return "text/plain"
-    default: return "application/octet-stream"
-    }
   }
 
   // MARK: - Manifest
@@ -207,7 +219,7 @@ class ShareViewController: UIViewController {
     }
     items.append(contentsOf: newItems)
     if let data = try? JSONSerialization.data(withJSONObject: ["items": items]) {
-      try? data.write(to: manifestURL)
+      try? data.write(to: manifestURL, options: .atomic)
     }
   }
 
