@@ -1,3 +1,7 @@
+// Some calls have nothing to wait for on this platform, and are async like the others so
+// that `commands.rs` can await them all. Newer clippy versions use the second name.
+#![allow(unknown_lints, clippy::unused_async, clippy::unused_async_trait_impl)]
+
 use serde::de::DeserializeOwned;
 use tauri::{plugin::PluginApi, AppHandle, Runtime, WebviewWindow};
 
@@ -17,7 +21,6 @@ pub struct Sharehub<R: Runtime>(AppHandle<R>);
 // `async` keyword on share_text/share_file is required so `commands.rs` can `.await`
 // the call uniformly across platforms; on this stub no await is needed.
 impl<R: Runtime> Sharehub<R> {
-    #[allow(clippy::unused_async)]
     pub async fn share_text(
         &self,
         _window: WebviewWindow<R>,
@@ -27,7 +30,6 @@ impl<R: Runtime> Sharehub<R> {
         Err(crate::Error::UnsupportedPlatform)
     }
 
-    #[allow(clippy::unused_async)]
     pub async fn share_file(
         &self,
         _window: WebviewWindow<R>,
@@ -39,22 +41,18 @@ impl<R: Runtime> Sharehub<R> {
 
     // Receiving shares has no standard desktop-Linux mechanism yet: report an empty
     // queue so a `/share`-style UI can render a graceful "nothing pending" state.
-    #[allow(clippy::unused_async)]
     pub async fn get_pending_shares(&self) -> crate::Result<SharePayload> {
         Ok(SharePayload::default())
     }
 
-    #[allow(clippy::unused_async)]
     pub async fn read_shared_item(&self, _id: String) -> crate::Result<Vec<u8>> {
         Err(crate::Error::ItemNotFound)
     }
 
-    #[allow(clippy::unused_async)]
     pub async fn clear_pending_shares(&self) -> crate::Result<()> {
         Ok(())
     }
 
-    #[allow(clippy::unused_async)]
     pub async fn remove_pending_shares(&self, _ids: Vec<String>) -> crate::Result<()> {
         Ok(())
     }

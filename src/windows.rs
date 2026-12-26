@@ -1,3 +1,7 @@
+// Some calls have nothing to wait for on this platform, and are async like the others so
+// that `commands.rs` can await them all. Newer clippy versions use the second name.
+#![allow(unknown_lints, clippy::unused_async, clippy::unused_async_trait_impl)]
+
 use std::sync::mpsc;
 
 use serde::de::DeserializeOwned;
@@ -129,9 +133,13 @@ impl<R: Runtime> Sharehub<R> {
 
         tokio::task::spawn_blocking(move || -> crate::Result<()> {
             init_apartment();
-            let hwnd = window
-                .hwnd()
-                .map_err(|e| Error::WindowsApi(e.to_string()))?;
+            // Tauri may use another version of the `windows` crate, whose HWND is another type.
+            let hwnd = HWND(
+                window
+                    .hwnd()
+                    .map_err(|e| Error::WindowsApi(e.to_string()))?
+                    .0,
+            );
             let content = HSTRING::from(text);
             let app_name = HSTRING::from(app_name);
 
@@ -159,9 +167,13 @@ impl<R: Runtime> Sharehub<R> {
 
         tokio::task::spawn_blocking(move || -> crate::Result<()> {
             init_apartment();
-            let hwnd = window
-                .hwnd()
-                .map_err(|e| Error::WindowsApi(e.to_string()))?;
+            // Tauri may use another version of the `windows` crate, whose HWND is another type.
+            let hwnd = HWND(
+                window
+                    .hwnd()
+                    .map_err(|e| Error::WindowsApi(e.to_string()))?
+                    .0,
+            );
             let path = HSTRING::from(path.as_os_str());
             let title = HSTRING::from(options.title.as_deref().unwrap_or(&app_name));
 
@@ -184,22 +196,18 @@ impl<R: Runtime> Sharehub<R> {
 
     // Windows has no in-app share-target equivalent we support yet: report an empty
     // queue so a `/share`-style UI degrades gracefully.
-    #[allow(clippy::unused_async)]
     pub async fn get_pending_shares(&self) -> crate::Result<SharePayload> {
         Ok(SharePayload::default())
     }
 
-    #[allow(clippy::unused_async)]
     pub async fn read_shared_item(&self, _id: String) -> crate::Result<Vec<u8>> {
         Err(crate::Error::ItemNotFound)
     }
 
-    #[allow(clippy::unused_async)]
     pub async fn clear_pending_shares(&self) -> crate::Result<()> {
         Ok(())
     }
 
-    #[allow(clippy::unused_async)]
     pub async fn remove_pending_shares(&self, _ids: Vec<String>) -> crate::Result<()> {
         Ok(())
     }
