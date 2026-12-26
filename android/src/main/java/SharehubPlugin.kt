@@ -64,20 +64,20 @@ class SharehubPlugin(private val activity: Activity): Plugin(activity) {
 
     // ----- Share OUT -----
 
-    /** Somebody picked an app (or "copy") in the share sheet that is open now. */
-    private var picked = false
+    /** The call whose share sheet is open. Only used on the UI thread. */
+    private var openShare: Invoke? = null
 
+    /** Somebody picked an app, or "copy", in the share sheet. */
     private val pickedReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
-            picked = true
-            stopListening()
+            closeShare { it.resolve() }
         }
     }
 
-    /** The application's context, so that nothing leaks when the activity goes away. */
-    private fun startListening() {
-        stopListening()
-        picked = false
+    private fun startShare(invoke: Invoke) {
+        closeShare { it.reject("Share cancelled") }
+        openShare = invoke
+        // The application's context, so that nothing leaks when the activity goes away.
         ContextCompat.registerReceiver(
             activity.applicationContext,
             pickedReceiver,
@@ -86,14 +86,16 @@ class SharehubPlugin(private val activity: Activity): Plugin(activity) {
         )
     }
 
-    private fun stopListening() {
-        // Throws when it is not registered, and that is fine.
-        runCatching { activity.applicationContext.unregisterReceiver(pickedReceiver) }
+    private fun closeShare(answer: (Invoke) -> Unit) {
+        val invoke = openShare ?: return
+        openShare = null
+        activity.applicationContext.unregisterReceiver(pickedReceiver)
+        answer(invoke)
     }
 
     /** The share sheet, which tells [pickedReceiver] when something is picked. */
-    private fun chooser(sendIntent: Intent, title: String?): Intent {
-        startListening()
+    private fun chooser(invoke: Invoke, sendIntent: Intent, title: String?): Intent {
+        startShare(invoke)
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.LOLLIPOP_MR1) {
             return Intent.createChooser(sendIntent, title)
         }
@@ -114,19 +116,18 @@ class SharehubPlugin(private val activity: Activity): Plugin(activity) {
     }
 
     /**
-     * The result code cannot tell a finished share from a closed sheet: apps that receive a
-     * share have no result to give, so it is nearly always RESULT_CANCELED. What counts is
-     * whether something was picked. That broadcast can come a moment after the result.
+     * The sheet is gone. The result code cannot tell a finished share from a closed sheet: apps
+     * that receive a share have no result to give, so it is nearly always RESULT_CANCELED. It
+     * was closed when nothing was picked, and word of that can come a moment later.
      */
     private fun finishShare(invoke: Invoke, result: ActivityResult) {
-        if (picked || result.resultCode != Activity.RESULT_CANCELED) {
-            stopListening()
-            invoke.resolve()
+        if (openShare !== invoke) return
+        if (result.resultCode != Activity.RESULT_CANCELED) {
+            closeShare { it.resolve() }
             return
         }
         Handler(Looper.getMainLooper()).postDelayed({
-            stopListening()
-            if (picked) invoke.resolve() else invoke.reject("Share cancelled")
+            if (openShare === invoke) closeShare { it.reject("Share cancelled") }
         }, 500)
     }
 
@@ -144,7 +145,7 @@ class SharehubPlugin(private val activity: Activity): Plugin(activity) {
             this.putExtra(Intent.EXTRA_TITLE, args.title)
         }
 
-        val shareIntent = chooser(sendIntent, null)
+        val shareIntent = chooser(invoke, sendIntent, null)
         startActivityForResult(invoke, shareIntent, "shareTextResult")
     }
 
@@ -164,7 +165,7 @@ class SharehubPlugin(private val activity: Activity): Plugin(activity) {
             try {
                 val sendIntent = shareFileIntent(args)
                 activity.runOnUiThread {
-                    startActivityForResult(invoke, chooser(sendIntent, args.title), "shareFileResult")
+                    startActivityForResult(invoke, chooser(invoke, sendIntent, args.title), "shareFileResult")
                 }
             } catch (e: Exception) {
                 invoke.reject(e.message ?: e.toString())
