@@ -103,6 +103,9 @@ Both calls reject with `Share cancelled` when the sheet is closed without sharin
 
 ## Usage: share IN
 
+> `onShare()` and `clearPendingShares(ids)` need a version newer than 0.1.3. In 0.1.3 `onShare()`
+> never fires, and `clearPendingShares()` takes no ids and clears everything.
+
 Your app receives shares by reading a queue. The reliable mechanism is to call
 `getPendingShares()` on launch and again from `onShare()`, then read bytes for the items
 you care about and clear them once handled.
