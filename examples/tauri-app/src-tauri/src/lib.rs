@@ -10,6 +10,10 @@ fn save_sample<R: Runtime>(
     name: String,
     bytes: Vec<u8>,
 ) -> Result<String, String> {
+    // The name comes from the page, so it must not lead out of the folder.
+    if std::path::Path::new(&name).file_name() != Some(name.as_ref()) {
+        return Err(format!("not a file name: {name}"));
+    }
     let dir = app.path().app_cache_dir().map_err(|e| e.to_string())?;
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     let path = dir.join(name);

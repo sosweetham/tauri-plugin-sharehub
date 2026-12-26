@@ -99,19 +99,27 @@ const size = (bytes: number) =>
       ? `${Math.round(bytes / 1000)} KB`
       : `${(bytes / 1_000_000).toFixed(1)} MB`;
 
-const pictures = new Map<string, string>();
+const pictures = new Map<string, Promise<string>>();
 
 /** The bytes of a picture, read once and kept as a blob: URL. */
-async function pictureUrl(item: SharedItem): Promise<string> {
+function pictureUrl(item: SharedItem): Promise<string> {
   let url = pictures.get(item.id);
   if (!url) {
-    const bytes = await readSharedItem(item.id);
-    url = URL.createObjectURL(
-      new Blob([bytes], { type: item.mimeType ?? undefined }),
+    url = readSharedItem(item.id).then((bytes) =>
+      URL.createObjectURL(
+        new Blob([bytes], { type: item.mimeType ?? undefined }),
+      ),
     );
     pictures.set(item.id, url);
   }
   return url;
+}
+
+function forgetPictures(): void {
+  for (const url of pictures.values()) {
+    url.then(URL.revokeObjectURL, () => {});
+  }
+  pictures.clear();
 }
 
 function row(item: SharedItem): HTMLLIElement {
@@ -146,9 +154,14 @@ function row(item: SharedItem): HTMLLIElement {
   return li;
 }
 
+let latest = 0;
+
 async function refresh(why: string): Promise<void> {
+  const mine = ++latest;
   try {
     const { items } = await getPendingShares();
+    // A newer refresh has started, and its answer is the one to show.
+    if (mine !== latest) return;
     log(`${why}: ${items.length} waiting`);
     if (items.length > 0) {
       $("items").replaceChildren(...items.map(row));
@@ -166,9 +179,12 @@ async function refresh(why: string): Promise<void> {
 $("refresh").addEventListener("click", () => refresh("refresh"));
 
 $("clear").addEventListener("click", async () => {
-  await clearPendingShares();
-  for (const url of pictures.values()) URL.revokeObjectURL(url);
-  pictures.clear();
+  try {
+    await clearPendingShares();
+    forgetPictures();
+  } catch (err) {
+    log(`clearPendingShares: ${err}`);
+  }
   await refresh("clear");
 });
 

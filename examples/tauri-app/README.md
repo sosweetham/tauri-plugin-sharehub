@@ -22,11 +22,19 @@ pnpm tauri icon app-icon.svg
 pnpm tauri dev          # desktop
 ```
 
-For a phone or a simulator, run `init` once and set up receiving as described below:
+For a phone or a simulator, run `init` once, set up receiving as described below, and then
+start the app. On iOS:
 
 ```sh
-pnpm tauri ios init && pnpm tauri ios dev
-pnpm tauri android init && pnpm tauri android dev
+pnpm tauri ios init
+pnpm tauri ios dev
+```
+
+On Android:
+
+```sh
+pnpm tauri android init
+pnpm tauri android dev
 ```
 
 On Linux the share-out calls reject. On every desktop the received list stays empty.

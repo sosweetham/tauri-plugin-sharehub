@@ -7,7 +7,8 @@
   --card: #ffffff;
   --soft: #f3ede4;
   --border: #e7e1d8;
-  --accent: #b9541a;
+  --accent: #ad4d17;
+  --on-accent: #ffffff;
 }
 
 @media (prefers-color-scheme: dark) {
@@ -19,6 +20,7 @@
     --soft: #332f2a;
     --border: #3a352f;
     --accent: #e8772e;
+    --on-accent: #1b1916;
   }
 }
 
@@ -95,7 +97,7 @@ button {
 
 button.primary {
   flex: 1.4;
-  color: #fff;
+  color: var(--on-accent);
   background: var(--accent);
 }
 
