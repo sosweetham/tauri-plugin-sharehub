@@ -5,9 +5,12 @@ iOS only lets a **Share Extension** (a separate app-extension target) receive sy
 shares, so it can't live inside the plugin — it must be a target in *your* app. This
 folder is a copyable template for that target.
 
+The [guide on the docs site](https://www.kodski.com/docs/sharehub/receive-ios) goes through
+the whole setup step by step.
+
 ## Files
 
-- `ShareViewController.swift` — accepts text / links / images / files, copies each
+- `ShareViewController.swift` — accepts text / links / images / videos / files, copies each
   blob into `group container/sharehub/`, appends `manifest.json`, then opens
   `<yourScheme>://share`.
 - `Info.plist` — `com.apple.share-services` registration + activation rules.
@@ -15,11 +18,39 @@ folder is a copyable template for that target.
 
 ## Setup (XcodeGen / Tauri `gen/apple`)
 
-1. **Add an app-extension target.** In `gen/apple/project.yml` add a second target
-   (`type: app-extension`), pointing its sources at where you copied
-   `ShareViewController.swift`, with this `Info.plist` and `ShareExt.entitlements`,
-   and add it to the main app target's `dependencies` as an embedded extension. Let
-   XcodeGen regenerate `project.pbxproj` — don't hand-edit the pbxproj.
+1. **Add an app-extension target.** Copy the three files into `gen/apple/ShareExt/`. In
+   `gen/apple/project.yml` add this under `targets`, next to `<app>_iOS`:
+
+   ```yaml
+     ShareExt:
+       type: app-extension
+       platform: iOS
+       sources:
+         - path: ShareExt
+       settings:
+         base:
+           PRODUCT_BUNDLE_IDENTIFIER: your.bundle.id.share
+           INFOPLIST_FILE: ShareExt/Info.plist
+           CODE_SIGN_ENTITLEMENTS: ShareExt/ShareExt.entitlements
+           MARKETING_VERSION: 0.1.0
+           CURRENT_PROJECT_VERSION: 0.1.0
+   ```
+
+   In the `<app>_iOS` target, add the extension to `dependencies` and the App Group to
+   `entitlements`:
+
+   ```yaml
+       entitlements:
+         path: <app>_iOS/<app>_iOS.entitlements
+         properties:
+           com.apple.security.application-groups:
+             - group.your.bundle.id
+       dependencies:
+         - target: ShareExt
+   ```
+
+   Then run `xcodegen generate` in `gen/apple`. Don't hand-edit the pbxproj or the app's
+   `.entitlements`: XcodeGen writes both.
 
 2. **App Group on BOTH targets.** Put the *same*
    `com.apple.security.application-groups` entry (`group.<your.bundle.id>`) in the host
@@ -33,8 +64,8 @@ folder is a copyable template for that target.
 
 3. **Set your URL scheme.** In `ShareViewController.swift` set `appScheme` to your
    app's custom scheme (the one your `tauri-plugin-deep-link` config registers). The
-   extension opens `<appScheme>://share`; handle that deep link in your app to navigate
-   to your share screen and call `getPendingShares()`.
+   extension opens `<appScheme>://share`, which brings your app to the front. `onShare()`
+   fires then, or handle the deep link yourself and call `getPendingShares()`.
 
 4. **Bundle id.** Give the extension a bundle id nested under the app, e.g.
    `your.bundle.id.share`.
@@ -50,5 +81,5 @@ Other app → Share → your extension
   → copy blobs + write manifest.json into the App Group `sharehub/`
   → open <scheme>://share
 your app (deep link) → navigate to share screen → getPendingShares()
-  → readSharedItem(id) for bytes → send → clearPendingShares()
+  → readSharedItem(id) for bytes → send → clearPendingShares(ids)
 ```
