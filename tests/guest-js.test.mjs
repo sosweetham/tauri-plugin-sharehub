@@ -68,7 +68,13 @@ async function listen(callback) {
   return () => callbacks[0]({ index: index++, message: {} });
 }
 const text = (id) => ({ id, kind: "text", text: id });
-const settle = () => new Promise((resolve) => setTimeout(resolve, 20));
+/**
+ * Lets everything that is queued finish. Nothing here waits for a clock: promises are done before
+ * the next turn of the event loop, and a callback above takes one turn. So this counts turns.
+ */
+const settle = async () => {
+  for (let turn = 0; turn < 50; turn++) await new Promise(setImmediate);
+};
 
 test("onShare hands over two quick shares once", async () => {
   const seen = [];
