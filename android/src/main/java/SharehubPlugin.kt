@@ -122,7 +122,9 @@ class SharehubPlugin(private val activity: Activity): Plugin(activity) {
      */
     private fun finishShare(invoke: Invoke, result: ActivityResult) {
         if (openShare !== invoke) return
-        if (result.resultCode != Activity.RESULT_CANCELED) {
+        // Android 5.0 cannot say what was picked, so there every closed sheet counts as shared.
+        val unknown = Build.VERSION.SDK_INT < Build.VERSION_CODES.LOLLIPOP_MR1
+        if (unknown || result.resultCode != Activity.RESULT_CANCELED) {
             closeShare { it.resolve() }
             return
         }
@@ -175,7 +177,7 @@ class SharehubPlugin(private val activity: Activity): Plugin(activity) {
 
     private fun shareFileIntent(args: ShareFileOptions): Intent {
         // Get the source file from the URL
-        val sourceFile = if (args.url.startsWith("file://")) {
+        val sourceFile = if (args.url.startsWith("file://", ignoreCase = true)) {
             File(Uri.parse(args.url).path!!)
         } else {
             File(args.url)
@@ -251,14 +253,27 @@ class SharehubPlugin(private val activity: Activity): Plugin(activity) {
             else -> return
         }
         intent.putExtra(CONSUMED_FLAG, true)
-        files.execute { receive(extract(intent)) }
+        files.execute {
+            try {
+                receive(extract(intent))
+            } catch (e: Exception) {
+                Logger.error(getLogTag(), "could not take in a share", e)
+            }
+        }
     }
 
     private fun receive(items: List<JSONObject>) {
         if (items.isEmpty()) return
         ShareInbox.append(activity, items)
-        // onShare: the JavaScript side reads the queue when it hears this.
-        activity.runOnUiThread { trigger("received", JSObject()) }
+        // onShare: the JavaScript side reads the queue when it hears this. The web view may be
+        // gone by the time this runs. The share is in the queue then, for the next start.
+        activity.runOnUiThread {
+            try {
+                trigger("received", JSObject())
+            } catch (e: Exception) {
+                Logger.warn(getLogTag(), "could not announce a share: $e")
+            }
+        }
     }
 
     private fun extractSend(intent: Intent): List<JSONObject> {
@@ -385,7 +400,7 @@ class SharehubPlugin(private val activity: Activity): Plugin(activity) {
             val authority = uri.authority?.substringAfterLast('@') ?: ""
             val owner = activity.packageManager.resolveContentProvider(authority, 0)?.packageName
             val path = uri.path ?: ""
-            owner == activity.packageName && !(path.contains("/$OUTBOX/") && !path.contains(".."))
+            owner == activity.packageName && !(path.contains("/$OUTBOX/") && ".." !in path.split('/'))
         }
         else -> false
     }
@@ -405,7 +420,7 @@ class SharehubPlugin(private val activity: Activity): Plugin(activity) {
 
     @Command
     fun getPendingShares(invoke: Invoke) {
-        files.execute {
+        reply(invoke) {
             invoke.resolve(JSObject().apply { put("items", ShareInbox.read(activity)) })
         }
     }
@@ -413,10 +428,19 @@ class SharehubPlugin(private val activity: Activity): Plugin(activity) {
     @Command
     fun clearPendingShares(invoke: Invoke) {
         val args = invoke.parseArgs(ClearOptions::class.java)
-        files.execute {
+        reply(invoke) {
             val ids = args.ids
             if (ids == null) ShareInbox.clear(activity) else ShareInbox.remove(activity, ids.toSet())
             invoke.resolve()
+        }
+    }
+
+    /** Runs [work] after what is still being copied. An exception on that thread ends the app. */
+    private fun reply(invoke: Invoke, work: () -> Unit) = files.execute {
+        try {
+            work()
+        } catch (e: Exception) {
+            invoke.reject(e.message ?: e.toString())
         }
     }
 
