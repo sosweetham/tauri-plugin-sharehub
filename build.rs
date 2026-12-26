@@ -4,6 +4,9 @@ const COMMANDS: &[&str] = &[
     "get_pending_shares",
     "read_shared_item",
     "clear_pending_shares",
+    // What addPluginListener() in onShare calls. Without them Tauri refuses it.
+    "register_listener",
+    "remove_listener",
 ];
 
 fn main() {

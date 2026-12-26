@@ -111,12 +111,12 @@ export async function clearPendingShares(): Promise<void> {
 }
 
 /**
- * Best-effort subscription for shares that arrive while the app is already running.
+ * Calls back with the whole queue when something is shared to the app while it is already
+ * running: at once on Android, and on iOS when the app comes to the front.
  *
- * The **reliable** mechanism is {@link getPendingShares} on launch plus your app's
- * deep-link handler (the share extension / intent opens your app, you navigate to a
- * share screen and call `getPendingShares`). This listener is only a foreground
- * nudge and silently no-ops where the platform has no live channel.
+ * It does not report what arrived before you subscribed, so also call
+ * {@link getPendingShares} on launch. Where nothing can be received (desktop) it does
+ * nothing.
  *
  * @returns an unsubscribe function.
  */
@@ -127,7 +127,7 @@ export async function onShare(
     const listener = await addPluginListener(
       "sharehub",
       "received",
-      (payload: SharePayload) => cb(payload),
+      () => void getPendingShares().then(cb),
     );
     return () => {
       void listener.unregister();

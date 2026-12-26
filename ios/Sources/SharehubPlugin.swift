@@ -28,6 +28,21 @@ class SharehubPlugin: Plugin {
   var webview: WKWebView!
   public override func load(webview: WKWebView) {
     self.webview = webview
+    NotificationCenter.default.addObserver(
+      self, selector: #selector(announceShares), name: UIApplication.didBecomeActiveNotification,
+      object: nil)
+  }
+
+  private var announced = Set<String>()
+
+  /// The Share Extension is another process, so nothing tells us when it adds to the queue. It
+  /// opens the app right after, which makes this the moment to look for something new.
+  @objc private func announceShares() {
+    let ids = Set(ShareInbox.readManifest().compactMap { $0["id"] as? String })
+    let isNew = !ids.isSubset(of: announced)
+    announced = ids
+    // onShare: the JavaScript side reads the queue when it hears this.
+    if isNew { trigger("received", data: JSObject()) }
   }
 
   /// UIKit ignores a second sheet while one is open, and then the call would never finish.

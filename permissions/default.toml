@@ -8,7 +8,8 @@ sharehub features are exposed by default.
 
 It allows access to all share commands: sharing content out
 (`share_text`, `share_file`) and consuming inbound shares
-(`get_pending_shares`, `read_shared_item`, `clear_pending_shares`).
+(`get_pending_shares`, `read_shared_item`, `clear_pending_shares`),
+and listening for shares that arrive while the app is running.
 
 """
 
@@ -18,4 +19,6 @@ permissions = [
   "allow-get-pending-shares",
   "allow-read-shared-item",
   "allow-clear-pending-shares",
+  "allow-register-listener",
+  "allow-remove-listener",
 ]

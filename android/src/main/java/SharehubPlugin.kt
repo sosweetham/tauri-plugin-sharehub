@@ -249,13 +249,8 @@ class SharehubPlugin(private val activity: Activity): Plugin(activity) {
     private fun receive(items: List<JSONObject>) {
         if (items.isEmpty()) return
         ShareInbox.append(activity, items)
-        activity.runOnUiThread {
-            // Best-effort foreground nudge; getPendingShares is the reliable path.
-            try {
-                trigger("received", JSObject().apply { put("items", ShareInbox.read(activity)) })
-            } catch (_: Throwable) {
-            }
-        }
+        // onShare: the JavaScript side reads the queue when it hears this.
+        activity.runOnUiThread { trigger("received", JSObject()) }
     }
 
     private fun extractSend(intent: Intent): List<JSONObject> {
