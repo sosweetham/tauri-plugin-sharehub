@@ -8,6 +8,7 @@ import android.provider.OpenableColumns
 import android.webkit.WebView
 import androidx.activity.result.ActivityResult
 import androidx.core.content.FileProvider
+import app.tauri.Logger
 import app.tauri.annotation.ActivityCallback
 import app.tauri.annotation.Command
 import app.tauri.annotation.InvokeArg
@@ -167,7 +168,7 @@ class SharehubPlugin(private val activity: Activity): Plugin(activity) {
         val stream = streamExtra(intent)
         val text = intent.getStringExtra(Intent.EXTRA_TEXT)
         if (stream != null) {
-            copyUri(stream)?.let { out.add(it) }
+            tryCopyUri(stream)?.let { out.add(it) }
         }
         // A share can carry BOTH a stream and a caption (e.g. a photo with text, or a
         // link with a preview image), so keep the text too rather than dropping it. With
@@ -179,7 +180,7 @@ class SharehubPlugin(private val activity: Activity): Plugin(activity) {
     }
 
     private fun extractSendMultiple(intent: Intent): List<JSONObject> {
-        return streamExtras(intent).mapNotNull { copyUri(it) }
+        return streamExtras(intent).mapNotNull { tryCopyUri(it) }
     }
 
     @Suppress("DEPRECATION")
@@ -203,6 +204,18 @@ class SharehubPlugin(private val activity: Activity): Plugin(activity) {
         }
     }
 
+    /**
+     * The stream comes from another app, which may have deleted it or not granted access to
+     * it. Skip what cannot be read: an exception here takes the whole app down.
+     */
+    private fun tryCopyUri(uri: Uri): JSONObject? =
+        try {
+            copyUri(uri)
+        } catch (e: Exception) {
+            Logger.error(getLogTag(), "could not read a shared item", e)
+            null
+        }
+
     /** Copies a `content://` stream into app storage while the read grant is alive. */
     private fun copyUri(uri: Uri): JSONObject? {
         val resolver = activity.contentResolver
@@ -220,7 +233,7 @@ class SharehubPlugin(private val activity: Activity): Plugin(activity) {
         }
 
         val id = UUID.randomUUID().toString()
-        val ext = name?.substringAfterLast('.', "")?.takeIf { it.isNotEmpty() } ?: mimeExt(mime)
+        val ext = name?.substringAfterLast('.', "")?.takeIf { it.matches(EXTENSION) } ?: mimeExt(mime)
         val fileName = if (ext != null) "$id.$ext" else id
 
         val dir = ShareInbox.dir(activity).apply { mkdirs() }
@@ -267,6 +280,9 @@ class SharehubPlugin(private val activity: Activity): Plugin(activity) {
 
     companion object {
         private const val CONSUMED_FLAG = "__sharehub_consumed"
+
+        /** What may follow the dot in a file name we make. The name comes from another app. */
+        private val EXTENSION = Regex("[A-Za-z0-9]{1,16}")
 
         /** Copies of the files being shared, in the cache folder. Kept for a day. */
         private const val OUTBOX = "sharehub-out"
