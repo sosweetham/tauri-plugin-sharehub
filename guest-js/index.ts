@@ -121,6 +121,9 @@ export async function clearPendingShares(ids?: string[]): Promise<void> {
  * Calls back with the whole queue when something is shared to the app while it is already
  * running: at once on Android, and on iOS when the app comes to the front.
  *
+ * One callback runs at a time. When yours returns a promise, the next one waits for it, so a
+ * callback that ends with {@link clearPendingShares} sees every share once.
+ *
  * It does not report what arrived before you subscribed, so also call
  * {@link getPendingShares} on launch. Where nothing can be received (desktop) it does
  * nothing.
@@ -128,15 +131,40 @@ export async function clearPendingShares(ids?: string[]): Promise<void> {
  * @returns an unsubscribe function.
  */
 export async function onShare(
-  cb: (payload: SharePayload) => void,
+  cb: (payload: SharePayload) => void | Promise<void>,
 ): Promise<() => void> {
+  let stopped = false;
+  let running = false;
+  let again = false;
+  let handed = new Set<string>();
+
+  const read = async () => {
+    again = true;
+    if (running) return;
+    running = true;
+    while (again && !stopped) {
+      again = false;
+      try {
+        const payload = await getPendingShares();
+        // Two quick shares can both be in the first read. The second then finds nothing new.
+        const isNew = payload.items.some((item) => !handed.has(item.id));
+        handed = new Set(payload.items.map((item) => item.id));
+        if (isNew && !stopped) await cb(payload);
+      } catch (error) {
+        console.error("sharehub: onShare failed", error);
+      }
+    }
+    running = false;
+  };
+
   try {
     const listener = await addPluginListener(
       "sharehub",
       "received",
-      () => void getPendingShares().then(cb),
+      () => void read(),
     );
     return () => {
+      stopped = true;
       void listener.unregister();
     };
   } catch {

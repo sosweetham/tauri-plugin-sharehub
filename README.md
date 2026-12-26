@@ -108,7 +108,8 @@ Both calls reject with `Share cancelled` when the sheet is closed without sharin
 
 Your app receives shares by reading a queue. The reliable mechanism is to call
 `getPendingShares()` on launch and again from `onShare()`, then read bytes for the items
-you care about and clear them once handled.
+you care about and clear them once handled. Do this one run after the other. Two runs at the
+same time would both see the same items.
 
 ```ts
 import {
@@ -118,7 +119,7 @@ import {
   onShare,
 } from "@sosweetham/tauri-plugin-sharehub-api";
 
-async function consumeShares() {
+async function handleShares() {
   const { items } = await getPendingShares();
   if (items.length === 0) return;
 
@@ -141,14 +142,19 @@ async function consumeShares() {
   await clearPendingShares(items.map((item) => item.id));
 }
 
-// On launch: what arrived while the app was closed.
-void consumeShares();
+// Each run waits for the one before it.
+let lastRun = Promise.resolve();
+function consumeShares() {
+  lastRun = lastRun.then(handleShares).catch(console.error);
+  return lastRun;
+}
 
 // Fires when a share arrives while the app is already running. It does nothing on
-// desktop, where nothing can be received.
-const unsubscribe = await onShare(() => {
-  void consumeShares();
-});
+// desktop, where nothing can be received. Subscribe first, so that nothing falls in between.
+const unsubscribe = await onShare(consumeShares);
+
+// On launch: what arrived while the app was closed.
+await consumeShares();
 ```
 
 ### Deep-link + App Group model
