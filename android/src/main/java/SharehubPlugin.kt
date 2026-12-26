@@ -15,7 +15,6 @@ import android.os.Looper
 import android.provider.OpenableColumns
 import android.webkit.WebView
 import androidx.activity.result.ActivityResult
-import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import app.tauri.Logger
@@ -30,6 +29,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.util.UUID
+import java.util.concurrent.Executors
 
 @InvokeArg
 class ShareTextOptions {
@@ -48,6 +48,12 @@ class ShareFileOptions {
 @TauriPlugin
 class SharehubPlugin(private val activity: Activity): Plugin(activity) {
 
+    /**
+     * Copying happens here, off the UI thread, which would otherwise hang on a large video.
+     * It is one thread so that getPendingShares waits for a share that is still being copied.
+     */
+    private val files = Executors.newSingleThreadExecutor()
+
     private val pickedAction = "${activity.packageName}.SHAREHUB_PICKED"
 
     // ----- Share OUT -----
@@ -58,12 +64,30 @@ class SharehubPlugin(private val activity: Activity): Plugin(activity) {
     private val pickedReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
             picked = true
+            stopListening()
         }
+    }
+
+    /** The application's context, so that nothing leaks when the activity goes away. */
+    private fun startListening() {
+        stopListening()
+        picked = false
+        ContextCompat.registerReceiver(
+            activity.applicationContext,
+            pickedReceiver,
+            IntentFilter(pickedAction),
+            ContextCompat.RECEIVER_NOT_EXPORTED
+        )
+    }
+
+    private fun stopListening() {
+        // Throws when it is not registered, and that is fine.
+        runCatching { activity.applicationContext.unregisterReceiver(pickedReceiver) }
     }
 
     /** The share sheet, which tells [pickedReceiver] when something is picked. */
     private fun chooser(sendIntent: Intent, title: String?): Intent {
-        picked = false
+        startListening()
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.LOLLIPOP_MR1) {
             return Intent.createChooser(sendIntent, title)
         }
@@ -90,10 +114,12 @@ class SharehubPlugin(private val activity: Activity): Plugin(activity) {
      */
     private fun finishShare(invoke: Invoke, result: ActivityResult) {
         if (picked || result.resultCode != Activity.RESULT_CANCELED) {
+            stopListening()
             invoke.resolve()
             return
         }
         Handler(Looper.getMainLooper()).postDelayed({
+            stopListening()
             if (picked) invoke.resolve() else invoke.reject("Share cancelled")
         }, 500)
     }
@@ -128,6 +154,19 @@ class SharehubPlugin(private val activity: Activity): Plugin(activity) {
     fun shareFile(invoke: Invoke) {
         val args = invoke.parseArgs(ShareFileOptions::class.java)
 
+        files.execute {
+            try {
+                val sendIntent = shareFileIntent(args)
+                activity.runOnUiThread {
+                    startActivityForResult(invoke, chooser(sendIntent, args.title), "shareFileResult")
+                }
+            } catch (e: Exception) {
+                invoke.reject(e.message ?: e.toString())
+            }
+        }
+    }
+
+    private fun shareFileIntent(args: ShareFileOptions): Intent {
         // Get the source file from the URL
         val sourceFile = if (args.url.startsWith("file://")) {
             File(Uri.parse(args.url).path!!)
@@ -168,8 +207,7 @@ class SharehubPlugin(private val activity: Activity): Plugin(activity) {
         // Android 10+ requires ClipData so the share sheet can show a preview thumbnail.
         sendIntent.clipData = ClipData.newUri(activity.contentResolver, args.title ?: "", contentUri)
 
-        val shareIntent = chooser(sendIntent, args.title)
-        startActivityForResult(invoke, shareIntent, "shareFileResult")
+        return sendIntent
     }
 
     @ActivityCallback
@@ -182,21 +220,7 @@ class SharehubPlugin(private val activity: Activity): Plugin(activity) {
     /** Launched from a share -> the SEND intent is the activity's launch intent. */
     override fun load(webView: WebView) {
         super.load(webView)
-        ContextCompat.registerReceiver(
-            activity,
-            pickedReceiver,
-            IntentFilter(pickedAction),
-            ContextCompat.RECEIVER_NOT_EXPORTED
-        )
         handleSendIntent(activity.intent)
-    }
-
-    override fun onDestroy(activity: AppCompatActivity) {
-        super.onDestroy(activity)
-        if (activity === this.activity) {
-            // Throws when load() never ran, and then there is nothing to unregister.
-            runCatching { activity.unregisterReceiver(pickedReceiver) }
-        }
     }
 
     /** Shared into while already running. */
@@ -213,20 +237,24 @@ class SharehubPlugin(private val activity: Activity): Plugin(activity) {
         // app once more, without the flag above. That share was taken in the first time.
         if (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0) return
 
-        val items = when (intent.action) {
-            Intent.ACTION_SEND -> extractSend(intent)
-            Intent.ACTION_SEND_MULTIPLE -> extractSendMultiple(intent)
+        val extract = when (intent.action) {
+            Intent.ACTION_SEND -> ::extractSend
+            Intent.ACTION_SEND_MULTIPLE -> ::extractSendMultiple
             else -> return
         }
-        if (items.isEmpty()) return
         intent.putExtra(CONSUMED_FLAG, true)
+        files.execute { receive(extract(intent)) }
+    }
 
+    private fun receive(items: List<JSONObject>) {
+        if (items.isEmpty()) return
         ShareInbox.append(activity, items)
-        // Best-effort foreground nudge; the reliable path is the app's deep-link
-        // handler navigating to a share screen + calling getPendingShares.
-        try {
-            trigger("received", JSObject().apply { put("items", ShareInbox.read(activity)) })
-        } catch (_: Throwable) {
+        activity.runOnUiThread {
+            // Best-effort foreground nudge; getPendingShares is the reliable path.
+            try {
+                trigger("received", JSObject().apply { put("items", ShareInbox.read(activity)) })
+            } catch (_: Throwable) {
+            }
         }
     }
 
@@ -374,13 +402,17 @@ class SharehubPlugin(private val activity: Activity): Plugin(activity) {
 
     @Command
     fun getPendingShares(invoke: Invoke) {
-        invoke.resolve(JSObject().apply { put("items", ShareInbox.read(activity)) })
+        files.execute {
+            invoke.resolve(JSObject().apply { put("items", ShareInbox.read(activity)) })
+        }
     }
 
     @Command
     fun clearPendingShares(invoke: Invoke) {
-        ShareInbox.clear(activity)
-        invoke.resolve()
+        files.execute {
+            ShareInbox.clear(activity)
+            invoke.resolve()
+        }
     }
 
     companion object {
