@@ -1,13 +1,22 @@
 package app.tauri.sharehub
 
 import android.app.Activity
+import android.app.PendingIntent
+import android.content.BroadcastReceiver
 import android.content.ClipData
 import android.content.ContentResolver
+import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.net.Uri
+import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.provider.OpenableColumns
 import android.webkit.WebView
 import androidx.activity.result.ActivityResult
+import androidx.appcompat.app.AppCompatActivity
+import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import app.tauri.Logger
 import app.tauri.annotation.ActivityCallback
@@ -39,7 +48,55 @@ class ShareFileOptions {
 @TauriPlugin
 class SharehubPlugin(private val activity: Activity): Plugin(activity) {
 
+    private val pickedAction = "${activity.packageName}.SHAREHUB_PICKED"
+
     // ----- Share OUT -----
+
+    /** Somebody picked an app (or "copy") in the share sheet that is open now. */
+    private var picked = false
+
+    private val pickedReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            picked = true
+        }
+    }
+
+    /** The share sheet, which tells [pickedReceiver] when something is picked. */
+    private fun chooser(sendIntent: Intent, title: String?): Intent {
+        picked = false
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.LOLLIPOP_MR1) {
+            return Intent.createChooser(sendIntent, title)
+        }
+        val immutable =
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) PendingIntent.FLAG_IMMUTABLE else 0
+        val sender = PendingIntent.getBroadcast(
+            activity,
+            0,
+            Intent(pickedAction).setPackage(activity.packageName),
+            PendingIntent.FLAG_UPDATE_CURRENT or immutable
+        ).intentSender
+        return Intent.createChooser(sendIntent, title, sender).apply {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.VANILLA_ICE_CREAM) {
+                // Also reports the sheet's own actions, such as copying the text.
+                putExtra(Intent.EXTRA_CHOOSER_RESULT_INTENT_SENDER, sender)
+            }
+        }
+    }
+
+    /**
+     * The result code cannot tell a finished share from a closed sheet: apps that receive a
+     * share have no result to give, so it is nearly always RESULT_CANCELED. What counts is
+     * whether something was picked. That broadcast can come a moment after the result.
+     */
+    private fun finishShare(invoke: Invoke, result: ActivityResult) {
+        if (picked || result.resultCode != Activity.RESULT_CANCELED) {
+            invoke.resolve()
+            return
+        }
+        Handler(Looper.getMainLooper()).postDelayed({
+            if (picked) invoke.resolve() else invoke.reject("Share cancelled")
+        }, 500)
+    }
 
     /**
      * Open the native sharing interface to share some text
@@ -55,17 +112,13 @@ class SharehubPlugin(private val activity: Activity): Plugin(activity) {
             this.putExtra(Intent.EXTRA_TITLE, args.title)
         }
 
-        val shareIntent = Intent.createChooser(sendIntent, null)
+        val shareIntent = chooser(sendIntent, null)
         startActivityForResult(invoke, shareIntent, "shareTextResult")
     }
 
     @ActivityCallback
     private fun shareTextResult(invoke: Invoke, result: ActivityResult) {
-        if (result.resultCode == Activity.RESULT_CANCELED) {
-            invoke.reject("Share cancelled")
-            return
-        }
-        invoke.resolve()
+        finishShare(invoke, result)
     }
 
     /**
@@ -115,17 +168,13 @@ class SharehubPlugin(private val activity: Activity): Plugin(activity) {
         // Android 10+ requires ClipData so the share sheet can show a preview thumbnail.
         sendIntent.clipData = ClipData.newUri(activity.contentResolver, args.title ?: "", contentUri)
 
-        val shareIntent = Intent.createChooser(sendIntent, args.title)
+        val shareIntent = chooser(sendIntent, args.title)
         startActivityForResult(invoke, shareIntent, "shareFileResult")
     }
 
     @ActivityCallback
     private fun shareFileResult(invoke: Invoke, result: ActivityResult) {
-        if (result.resultCode == Activity.RESULT_CANCELED) {
-            invoke.reject("Share cancelled")
-            return
-        }
-        invoke.resolve()
+        finishShare(invoke, result)
     }
 
     // ----- Share IN (receive / share-target) -----
@@ -133,7 +182,21 @@ class SharehubPlugin(private val activity: Activity): Plugin(activity) {
     /** Launched from a share -> the SEND intent is the activity's launch intent. */
     override fun load(webView: WebView) {
         super.load(webView)
+        ContextCompat.registerReceiver(
+            activity,
+            pickedReceiver,
+            IntentFilter(pickedAction),
+            ContextCompat.RECEIVER_NOT_EXPORTED
+        )
         handleSendIntent(activity.intent)
+    }
+
+    override fun onDestroy(activity: AppCompatActivity) {
+        super.onDestroy(activity)
+        if (activity === this.activity) {
+            // Throws when load() never ran, and then there is nothing to unregister.
+            runCatching { activity.unregisterReceiver(pickedReceiver) }
+        }
     }
 
     /** Shared into while already running. */
