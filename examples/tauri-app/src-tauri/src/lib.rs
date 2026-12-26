@@ -19,9 +19,9 @@ fn save_sample<R: Runtime>(
         .map_err(|()| format!("{} is not an absolute path", path.display()))
 }
 
-/// Fetch and print whatever the OS handed us as a share target. The reliable inbound
-/// path is exactly this: the share extension / Android intent opens
-/// `<scheme>://share`, the deep-link handler fires, and we drain the pending queue.
+/// Fetch and print whatever the OS handed us as a share target. On iOS the
+/// Share Extension opens `<scheme>://share`, the deep-link handler fires, and this reads the
+/// queue. On Android the share itself opens the app, without a deep link.
 fn report_pending_shares<R: Runtime>(app: tauri::AppHandle<R>) {
     tauri::async_runtime::spawn(async move {
         match app.share().get_pending_shares().await {
