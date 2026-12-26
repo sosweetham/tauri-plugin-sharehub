@@ -170,7 +170,8 @@ class SharehubPlugin(private val activity: Activity): Plugin(activity) {
     private fun extractSend(intent: Intent): List<JSONObject> {
         val out = ArrayList<JSONObject>()
         val stream = streamExtra(intent)
-        val text = intent.getStringExtra(Intent.EXTRA_TEXT)
+        // Not getStringExtra: that returns null for text with styling.
+        val text = intent.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString()
         if (stream != null) {
             tryCopyUri(stream)?.let { out.add(it) }
         }
@@ -184,7 +185,8 @@ class SharehubPlugin(private val activity: Activity): Plugin(activity) {
     }
 
     private fun extractSendMultiple(intent: Intent): List<JSONObject> {
-        return streamExtras(intent).mapNotNull { tryCopyUri(it) }
+        return streamExtras(intent).mapNotNull { tryCopyUri(it) } +
+            textExtras(intent).filter { it.isNotEmpty() }.map { textItem(it) }
     }
 
     @Suppress("DEPRECATION")
@@ -195,11 +197,20 @@ class SharehubPlugin(private val activity: Activity): Plugin(activity) {
     private fun streamExtras(intent: Intent): List<Uri> =
         intent.getParcelableArrayListExtra<Uri>(Intent.EXTRA_STREAM) ?: emptyList()
 
+    /** Several shared items come with a list of texts, or with one caption for all of them. */
+    @Suppress("DEPRECATION")
+    private fun textExtras(intent: Intent): List<String> =
+        when (val text = intent.extras?.get(Intent.EXTRA_TEXT)) {
+            is CharSequence -> listOf(text.toString())
+            is List<*> -> text.filterIsInstance<CharSequence>().map { it.toString() }
+            else -> emptyList()
+        }
+
     private fun textItem(text: String): JSONObject {
         val trimmed = text.trim()
         val isUrl =
             (trimmed.startsWith("http://") || trimmed.startsWith("https://")) &&
-                !trimmed.contains(" ")
+                trimmed.none { it.isWhitespace() }
         return JSONObject().apply {
             put("id", UUID.randomUUID().toString())
             put("kind", if (isUrl) "url" else "text")
