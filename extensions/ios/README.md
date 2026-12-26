@@ -12,7 +12,8 @@ the whole setup step by step.
 
 - `ShareViewController.swift` — accepts text / links / images / videos / files, copies each
   blob into `group container/sharehub/`, appends `manifest.json`, then opens
-  `<yourScheme>://share`.
+  `<yourScheme>://share`. Folders are skipped. While it writes, it locks
+  `group container/sharehub.lock`, and so does the plugin while it clears items.
 - `Info.plist` — `com.apple.share-services` registration + activation rules.
 - `ShareExt.entitlements` — the App Group (must match the host app).
 
@@ -64,11 +65,15 @@ the whole setup step by step.
 
 3. **Set your URL scheme.** In `ShareViewController.swift` set `appScheme` to your
    app's custom scheme (the one your `tauri-plugin-deep-link` config registers). The
-   extension opens `<appScheme>://share`, which brings your app to the front. `onShare()`
-   fires then, or handle the deep link yourself and call `getPendingShares()`.
+   extension opens `<appScheme>://share`, which starts your app or brings it to the front.
+   Call `getPendingShares()` on launch, and use `onShare()` for what arrives while the app is
+   running. `onShare()` misses a share that started the app.
 
 4. **Bundle id.** Give the extension a bundle id nested under the app, e.g.
    `your.bundle.id.share`.
+
+> The file is a copy, so it does not change when you update the plugin. After an update,
+> compare it with the version here and take over what is new.
 
 > Re-running `tauri ios init` regenerates `project.yml` and drops the extra target —
 > keep the `project.yml` diff handy and re-apply it (there is no script that re-injects

@@ -39,6 +39,10 @@ class SharehubPlugin: Plugin {
 
   private var announced = Set<String>()
 
+  /// Reads and changes the queue one after the other, away from the thread that every plugin's
+  /// calls come in on, because a change may have to wait for the Share Extension.
+  private let inbox = DispatchQueue(label: "sharehub.inbox")
+
   /// The Share Extension is another process, so nothing tells us when it adds to the queue. It
   /// opens the app right after, which makes this the moment to look for something new.
   @objc private func announceShares() {
@@ -91,44 +95,46 @@ class SharehubPlugin: Plugin {
 
   @objc func shareFile(_ invoke: Invoke) throws {
     let args = try invoke.parseArgs(ShareFileOptions.self)
-    
-    DispatchQueue.main.async {
-      let tempURL: URL
+
+    // A large file takes a while to copy, so not on the main thread.
+    DispatchQueue.global(qos: .userInitiated).async {
       do {
-        tempURL = try ShareOutbox.copy(args.url)
+        let copy = try ShareOutbox.copy(args.url)
+        DispatchQueue.main.async { self.presentFile(copy, args, invoke) }
       } catch {
         invoke.reject(error.localizedDescription)
-        return
       }
-
-      let activityViewController = UIActivityViewController(
-        activityItems: [tempURL],
-        applicationActivities: nil
-      )
-      
-      // Display as popover on iPad as required by Apple
-      let posX = args.position?.x ?? Double(self.webview.bounds.midX)
-      let posY = args.position?.y ?? Double(self.webview.bounds.midY)
-      activityViewController.popoverPresentationController?.sourceView = self.webview
-      activityViewController.popoverPresentationController?.sourceRect = CGRect(
-        x: posX,
-        y: posY,
-        width: 0.0,
-        height: 0.0
-      )
-
-      activityViewController.completionWithItemsHandler = { _, completed, _, error in
-        if let error = error {
-          invoke.reject(error.localizedDescription)
-        } else if completed {
-          invoke.resolve()
-        } else {
-          invoke.reject("Share cancelled")
-        }
-      }
-
-      self.present(activityViewController, invoke)
     }
+  }
+
+  private func presentFile(_ tempURL: URL, _ args: ShareFileOptions, _ invoke: Invoke) {
+    let activityViewController = UIActivityViewController(
+      activityItems: [tempURL],
+      applicationActivities: nil
+    )
+
+    // Display as popover on iPad as required by Apple
+    let posX = args.position?.x ?? Double(self.webview.bounds.midX)
+    let posY = args.position?.y ?? Double(self.webview.bounds.midY)
+    activityViewController.popoverPresentationController?.sourceView = self.webview
+    activityViewController.popoverPresentationController?.sourceRect = CGRect(
+      x: posX,
+      y: posY,
+      width: 0.0,
+      height: 0.0
+    )
+
+    activityViewController.completionWithItemsHandler = { _, completed, _, error in
+      if let error = error {
+        invoke.reject(error.localizedDescription)
+      } else if completed {
+        invoke.resolve()
+      } else {
+        invoke.reject("Share cancelled")
+      }
+    }
+
+    self.present(activityViewController, invoke)
   }
 
   // MARK: - Share IN (receive)
@@ -136,17 +142,24 @@ class SharehubPlugin: Plugin {
   /// Returns the items the Share Extension wrote into the App Group container.
   /// Metadata only — `path` is an absolute file URL the Rust bridge reads bytes from.
   @objc func getPendingShares(_ invoke: Invoke) {
-    invoke.resolve(["items": ShareInbox.readManifest()])
+    inbox.async { invoke.resolve(["items": ShareInbox.readManifest()]) }
   }
 
   /// Removes some items from the App Group queue, or all of them, and their copied blobs.
   @objc func clearPendingShares(_ invoke: Invoke) throws {
-    if let ids = try invoke.parseArgs(ClearOptions.self).ids {
-      ShareInbox.remove(Set(ids))
-    } else {
-      ShareInbox.clear()
+    let ids = try invoke.parseArgs(ClearOptions.self).ids
+    inbox.async {
+      do {
+        if let ids = ids {
+          try ShareInbox.remove(Set(ids))
+        } else {
+          try ShareInbox.clear()
+        }
+        invoke.resolve()
+      } catch {
+        invoke.reject(error.localizedDescription)
+      }
     }
-    invoke.resolve()
   }
 }
 
@@ -158,7 +171,7 @@ enum ShareOutbox {
   static func copy(_ source: String) throws -> URL {
     let files = FileManager.default
     let sourceURL =
-      source.hasPrefix("file:") ? URL(string: source) : URL(fileURLWithPath: source)
+      source.lowercased().hasPrefix("file://") ? URL(string: source) : URL(fileURLWithPath: source)
     guard let sourceURL = sourceURL, sourceURL.isFileURL else {
       throw CocoaError(.fileReadInvalidFileName)
     }
@@ -188,6 +201,12 @@ enum ShareOutbox {
 enum ShareInbox {
   static let dirName = "sharehub"
   static let manifestName = "manifest.json"
+  /// Next to the folder and not in it, because `clear` deletes the folder.
+  static let lockName = "sharehub.lock"
+
+  struct Busy: LocalizedError {
+    let errorDescription: String? = "The share queue is in use, try again"
+  }
 
   /// Resolve the App Group container id:
   ///   1. an explicit `SharehubAppGroup` string in the host app's Info.plist, else
@@ -212,6 +231,24 @@ enum ShareInbox {
     return container.appendingPathComponent(dirName, isDirectory: true)
   }
 
+  /// Changes the queue while the Share Extension, which is another process, keeps off it.
+  /// `ShareViewController.swift` takes the same lock. Both hold it for a moment only, so after
+  /// two seconds something is wrong, and giving up beats waiting for good.
+  ///
+  /// Reading needs no lock: the manifest is replaced in one step.
+  private static func locked(_ dir: URL, _ change: () throws -> Void) throws {
+    let path = dir.deletingLastPathComponent().appendingPathComponent(lockName).path
+    let lock = open(path, O_CREAT | O_RDWR, 0o600)
+    guard lock >= 0 else { throw Busy() }
+    defer { close(lock) }  // This also unlocks it.
+    let deadline = Date(timeIntervalSinceNow: 2)
+    while flock(lock, LOCK_EX | LOCK_NB) != 0 {
+      guard Date() < deadline else { throw Busy() }
+      usleep(20_000)
+    }
+    try change()
+  }
+
   /// Reads `manifest.json` and rewrites each item's stored relative `file` name into
   /// an absolute `path` (and drops `file`) so the wire shape matches the Rust model.
   static func readManifest() -> [[String: Any]] {
@@ -234,23 +271,27 @@ enum ShareInbox {
     return items
   }
 
-  static func remove(_ ids: Set<String>) {
+  static func remove(_ ids: Set<String>) throws {
     guard let dir = sharesDir() else { return }
-    let items = rawItems(in: dir)
-    let gone = items.filter { ids.contains($0["id"] as? String ?? "") }
-    guard !gone.isEmpty else { return }
-    let kept = items.filter { !ids.contains($0["id"] as? String ?? "") }
-    guard let data = try? JSONSerialization.data(withJSONObject: ["items": kept]),
-      (try? data.write(to: dir.appendingPathComponent(manifestName), options: .atomic)) != nil
-    else { return }
-    for file in gone.compactMap({ $0["file"] as? String }) {
-      try? FileManager.default.removeItem(at: dir.appendingPathComponent(file))
+    try locked(dir) {
+      let items = rawItems(in: dir)
+      let gone = items.filter { ids.contains($0["id"] as? String ?? "") }
+      guard !gone.isEmpty else { return }
+      let kept = items.filter { !ids.contains($0["id"] as? String ?? "") }
+      let data = try JSONSerialization.data(withJSONObject: ["items": kept])
+      try data.write(to: dir.appendingPathComponent(manifestName), options: .atomic)
+      for file in gone.compactMap({ $0["file"] as? String }) {
+        try? FileManager.default.removeItem(at: dir.appendingPathComponent(file))
+      }
     }
   }
 
-  static func clear() {
+  static func clear() throws {
     guard let dir = sharesDir() else { return }
-    try? FileManager.default.removeItem(at: dir)
+    try locked(dir) {
+      guard FileManager.default.fileExists(atPath: dir.path) else { return }
+      try FileManager.default.removeItem(at: dir)
+    }
   }
 }
 
