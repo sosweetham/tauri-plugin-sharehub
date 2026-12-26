@@ -146,6 +146,9 @@ class SharehubPlugin(private val activity: Activity): Plugin(activity) {
         if (intent == null) return
         // Guard against double-processing the same Intent object (load + onNewIntent).
         if (intent.getBooleanExtra(CONSUMED_FLAG, false)) return
+        // Opened from the recent apps list: Android hands us the intent that first started the
+        // app once more, without the flag above. That share was taken in the first time.
+        if (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0) return
 
         val items = when (intent.action) {
             Intent.ACTION_SEND -> extractSend(intent)
