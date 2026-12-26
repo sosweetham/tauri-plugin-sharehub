@@ -3,6 +3,7 @@ use std::sync::mpsc;
 use serde::de::DeserializeOwned;
 use tauri::{plugin::PluginApi, AppHandle, Runtime, WebviewWindow};
 
+use crate::file_path::file_path;
 use crate::models::{ShareFileOptions, SharePayload, ShareTextOptions};
 use crate::Error;
 
@@ -153,6 +154,7 @@ impl<R: Runtime> Sharehub<R> {
         url: String,
         options: ShareFileOptions,
     ) -> crate::Result<()> {
+        let path = file_path(&url)?;
         let app_name = self.app.package_info().name.clone();
 
         tokio::task::spawn_blocking(move || -> crate::Result<()> {
@@ -160,7 +162,7 @@ impl<R: Runtime> Sharehub<R> {
             let hwnd = window
                 .hwnd()
                 .map_err(|e| Error::WindowsApi(e.to_string()))?;
-            let path = HSTRING::from(url);
+            let path = HSTRING::from(path.as_os_str());
             let title = HSTRING::from(options.title.as_deref().unwrap_or(&app_name));
 
             present_share_ui(hwnd, move |data| {

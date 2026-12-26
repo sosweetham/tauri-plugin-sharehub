@@ -5,6 +5,7 @@ use tauri::WebviewWindow;
 use tauri::{plugin::PluginApi, AppHandle, Runtime};
 use tokio::sync::oneshot;
 
+use crate::file_path::file_path;
 use crate::models::{RectEdge, ShareFileOptions, SharePayload, SharePosition, ShareTextOptions};
 
 use objc2::{
@@ -163,10 +164,11 @@ impl<R: Runtime> Sharehub<R> {
         url: String,
         options: ShareFileOptions,
     ) -> crate::Result<()> {
+        let path = file_path(&url)?;
         let rx = present_picker(
             window,
             move || {
-                let ns_url = NSURL::fileURLWithPath(&NSString::from_str(&url));
+                let ns_url = NSURL::fileURLWithPath(&NSString::from_str(&path.to_string_lossy()));
                 vec![unsafe { Retained::cast_unchecked(ns_url) }]
             },
             options.position,
