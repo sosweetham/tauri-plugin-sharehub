@@ -1,7 +1,3 @@
-// Some calls have nothing to wait for on this platform, and are async like the others so
-// that `commands.rs` can await them all. Newer clippy versions use the second name.
-#![allow(unknown_lints, clippy::unused_async, clippy::unused_async_trait_impl)]
-
 use std::sync::mpsc;
 
 use serde::de::DeserializeOwned;
@@ -193,7 +189,12 @@ impl<R: Runtime> Sharehub<R> {
         .await
         .map_err(|e| Error::WindowsApi(format!("blocking task: {e}")))?
     }
+}
 
+// Nothing to wait for here, but `commands.rs` awaits these on every platform. Newer clippy
+// versions use the second name.
+#[allow(unknown_lints, clippy::unused_async, clippy::unused_async_trait_impl)]
+impl<R: Runtime> Sharehub<R> {
     // Windows has no in-app share-target equivalent we support yet: report an empty
     // queue so a `/share`-style UI degrades gracefully.
     pub async fn get_pending_shares(&self) -> crate::Result<SharePayload> {

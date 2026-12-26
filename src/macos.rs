@@ -1,7 +1,3 @@
-// Some calls have nothing to wait for on this platform, and are async like the others so
-// that `commands.rs` can await them all. Newer clippy versions use the second name.
-#![allow(unknown_lints, clippy::unused_async, clippy::unused_async_trait_impl)]
-
 use std::cell::{Cell, RefCell};
 
 use serde::de::DeserializeOwned;
@@ -180,7 +176,12 @@ impl<R: Runtime> Sharehub<R> {
 
         rx.await.unwrap_or(Err(crate::Error::ShareCancelled))
     }
+}
 
+// Nothing to wait for here, but `commands.rs` awaits these on every platform. Newer clippy
+// versions use the second name.
+#[allow(unknown_lints, clippy::unused_async, clippy::unused_async_trait_impl)]
+impl<R: Runtime> Sharehub<R> {
     // Receiving shares on macOS would need a macOS share-extension target; until that
     // lands, report an empty queue so a `/share`-style UI degrades gracefully.
     pub async fn get_pending_shares(&self) -> crate::Result<SharePayload> {

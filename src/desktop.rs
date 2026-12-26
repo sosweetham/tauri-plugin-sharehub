@@ -1,7 +1,3 @@
-// Some calls have nothing to wait for on this platform, and are async like the others so
-// that `commands.rs` can await them all. Newer clippy versions use the second name.
-#![allow(unknown_lints, clippy::unused_async, clippy::unused_async_trait_impl)]
-
 use serde::de::DeserializeOwned;
 use tauri::{plugin::PluginApi, AppHandle, Runtime, WebviewWindow};
 
@@ -18,8 +14,9 @@ pub fn init<R: Runtime, C: DeserializeOwned>(
 /// Access to the share APIs.
 pub struct Sharehub<R: Runtime>(AppHandle<R>);
 
-// `async` keyword on share_text/share_file is required so `commands.rs` can `.await`
-// the call uniformly across platforms; on this stub no await is needed.
+// Nothing to wait for here, but `commands.rs` awaits these on every platform. Newer clippy
+// versions use the second name.
+#[allow(unknown_lints, clippy::unused_async, clippy::unused_async_trait_impl)]
 impl<R: Runtime> Sharehub<R> {
     pub async fn share_text(
         &self,
