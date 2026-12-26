@@ -80,8 +80,14 @@ class SharehubPlugin(private val activity: Activity): Plugin(activity) {
             File(args.url)
         }
 
-        // Create a temporary file to store the data
-        val tempFile = File(activity.cacheDir, sourceFile.name)
+        // Each share gets its own folder. Copying straight into the cache folder emptied the
+        // caller's file when it already lived there, and mixed up files with the same name.
+        val outbox = File(activity.cacheDir, OUTBOX)
+        outbox.listFiles()
+            ?.filter { it.lastModified() < System.currentTimeMillis() - DAY_MS }
+            ?.forEach { it.deleteRecursively() }
+        val tempDir = File(outbox, UUID.randomUUID().toString()).apply { mkdirs() }
+        val tempFile = File(tempDir, sourceFile.name)
 
         // Copy the source file to the temporary file
         sourceFile.inputStream().use { input ->
@@ -261,6 +267,10 @@ class SharehubPlugin(private val activity: Activity): Plugin(activity) {
 
     companion object {
         private const val CONSUMED_FLAG = "__sharehub_consumed"
+
+        /** Copies of the files being shared, in the cache folder. Kept for a day. */
+        private const val OUTBOX = "sharehub-out"
+        private const val DAY_MS = 24L * 60 * 60 * 1000
     }
 }
 
