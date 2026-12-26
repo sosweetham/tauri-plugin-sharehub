@@ -111,6 +111,10 @@ function pictureUrl(item: SharedItem): Promise<string> {
       ),
     );
     pictures.set(item.id, url);
+    // Try again next time, instead of keeping the failure.
+    url.catch(() => {
+      if (pictures.get(item.id) === url) pictures.delete(item.id);
+    });
   }
   return url;
 }

@@ -151,7 +151,7 @@ li div {
   height: 3.2rem;
   font-size: 0.85rem;
   font-weight: 600;
-  color: var(--accent);
+  color: var(--fg);
   background: var(--soft);
   border-radius: 0.7rem;
   object-fit: cover;
