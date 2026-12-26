@@ -182,6 +182,6 @@ enum ShareInbox {
 }
 
 @_cdecl("init_plugin_sharehub")
-func initPlugin() -> Plugin {
+public func initPlugin() -> Plugin {
   return SharehubPlugin()
 }

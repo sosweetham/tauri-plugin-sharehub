@@ -7,6 +7,11 @@ const COMMANDS: &[&str] = &[
 ];
 
 fn main() {
+    // Without these an edit to the Swift code alone does not rebuild the crate, and the app
+    // keeps running the old one.
+    println!("cargo:rerun-if-changed=ios/Sources");
+    println!("cargo:rerun-if-changed=ios/Package.swift");
+
     tauri_plugin::Builder::new(COMMANDS)
         .android_path("android")
         .ios_path("ios")
