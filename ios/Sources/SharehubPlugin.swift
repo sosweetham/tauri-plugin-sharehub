@@ -24,6 +24,10 @@ struct ShareFileOptions: Decodable {
   let position: SharePosition?
 }
 
+struct ClearOptions: Decodable {
+  let ids: [String]?  // everything when left out
+}
+
 class SharehubPlugin: Plugin {
   var webview: WKWebView!
   public override func load(webview: WKWebView) {
@@ -135,9 +139,13 @@ class SharehubPlugin: Plugin {
     invoke.resolve(["items": ShareInbox.readManifest()])
   }
 
-  /// Removes the App Group queue (manifest + copied blobs).
-  @objc func clearPendingShares(_ invoke: Invoke) {
-    ShareInbox.clear()
+  /// Removes some items from the App Group queue, or all of them, and their copied blobs.
+  @objc func clearPendingShares(_ invoke: Invoke) throws {
+    if let ids = try invoke.parseArgs(ClearOptions.self).ids {
+      ShareInbox.remove(Set(ids))
+    } else {
+      ShareInbox.clear()
+    }
     invoke.resolve()
   }
 }
@@ -208,19 +216,35 @@ enum ShareInbox {
   /// an absolute `path` (and drops `file`) so the wire shape matches the Rust model.
   static func readManifest() -> [[String: Any]] {
     guard let dir = sharesDir() else { return [] }
-    let manifestURL = dir.appendingPathComponent(manifestName)
-    guard let data = try? Data(contentsOf: manifestURL),
-      let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-      let rawItems = root["items"] as? [[String: Any]]
-    else { return [] }
-
-    return rawItems.map { raw in
+    return rawItems(in: dir).map { raw in
       var item = raw
       if let file = raw["file"] as? String {
         item["path"] = dir.appendingPathComponent(file).path
         item.removeValue(forKey: "file")
       }
       return item
+    }
+  }
+
+  private static func rawItems(in dir: URL) -> [[String: Any]] {
+    guard let data = try? Data(contentsOf: dir.appendingPathComponent(manifestName)),
+      let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+      let items = root["items"] as? [[String: Any]]
+    else { return [] }
+    return items
+  }
+
+  static func remove(_ ids: Set<String>) {
+    guard let dir = sharesDir() else { return }
+    let items = rawItems(in: dir)
+    let gone = items.filter { ids.contains($0["id"] as? String ?? "") }
+    guard !gone.isEmpty else { return }
+    let kept = items.filter { !ids.contains($0["id"] as? String ?? "") }
+    guard let data = try? JSONSerialization.data(withJSONObject: ["items": kept]),
+      (try? data.write(to: dir.appendingPathComponent(manifestName), options: .atomic)) != nil
+    else { return }
+    for file in gone.compactMap({ $0["file"] as? String }) {
+      try? FileManager.default.removeItem(at: dir.appendingPathComponent(file))
     }
   }
 

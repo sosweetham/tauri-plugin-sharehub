@@ -53,4 +53,9 @@ impl<R: Runtime> Sharehub<R> {
     pub async fn clear_pending_shares(&self) -> crate::Result<()> {
         Ok(())
     }
+
+    #[allow(clippy::unused_async)]
+    pub async fn remove_pending_shares(&self, _ids: Vec<String>) -> crate::Result<()> {
+        Ok(())
+    }
 }

@@ -103,11 +103,18 @@ export async function readSharedItem(id: string): Promise<ArrayBuffer> {
 }
 
 /**
- * Clears the pending queue and removes the copied blobs. Call only after the items
- * have been successfully handled.
+ * Removes items from the queue, with their copied files. Call it only after they have been
+ * handled.
+ *
+ * Pass the ids of the items you handled, and a share that arrived in the meantime stays:
+ *
+ * ```javascript
+ * await clearPendingShares(items.map((item) => item.id));
+ * ```
+ * @param ids - The items to remove. Everything when left out.
  */
-export async function clearPendingShares(): Promise<void> {
-  await invoke("plugin:sharehub|clear_pending_shares");
+export async function clearPendingShares(ids?: string[]): Promise<void> {
+  await invoke("plugin:sharehub|clear_pending_shares", { ids });
 }
 
 /**

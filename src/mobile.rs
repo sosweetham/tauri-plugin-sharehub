@@ -119,6 +119,19 @@ impl<R: Runtime> Sharehub<R> {
         Ok(())
     }
 
+    /// Removes only the items with these ids, so one that arrived in the meantime stays.
+    pub async fn remove_pending_shares(&self, ids: Vec<String>) -> crate::Result<()> {
+        let _: () = self
+            .handle
+            .run_mobile_plugin_async("clearPendingShares", serde_json::json!({ "ids": ids }))
+            .await?;
+        self.paths
+            .lock()
+            .expect("sharehub path map poisoned")
+            .retain(|id, _| !ids.contains(id));
+        Ok(())
+    }
+
     fn lookup_path(&self, id: &str) -> Option<PathBuf> {
         self.paths
             .lock()

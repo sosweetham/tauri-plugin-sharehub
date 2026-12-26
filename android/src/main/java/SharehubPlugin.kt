@@ -45,6 +45,12 @@ class ShareFileOptions {
     var title: String? = null
 }
 
+@InvokeArg
+class ClearOptions {
+    /** Everything when left out. */
+    var ids: List<String>? = null
+}
+
 @TauriPlugin
 class SharehubPlugin(private val activity: Activity): Plugin(activity) {
 
@@ -404,8 +410,10 @@ class SharehubPlugin(private val activity: Activity): Plugin(activity) {
 
     @Command
     fun clearPendingShares(invoke: Invoke) {
+        val args = invoke.parseArgs(ClearOptions::class.java)
         files.execute {
-            ShareInbox.clear(activity)
+            val ids = args.ids
+            if (ids == null) ShareInbox.clear(activity) else ShareInbox.remove(activity, ids.toSet())
             invoke.resolve()
         }
     }
@@ -462,6 +470,21 @@ private object ShareInbox {
     @Synchronized
     fun clear(activity: Activity) {
         dir(activity).deleteRecursively()
+    }
+
+    @Synchronized
+    fun remove(activity: Activity, ids: Set<String>) {
+        val raw = readRaw(activity)
+        val kept = JSONArray()
+        for (i in 0 until raw.length()) {
+            val item = raw.getJSONObject(i)
+            if (item.optString("id") !in ids) {
+                kept.put(item)
+            } else if (item.has("file")) {
+                File(dir(activity), item.getString("file")).delete()
+            }
+        }
+        write(activity, kept)
     }
 
     private fun readRaw(activity: Activity): JSONArray {
