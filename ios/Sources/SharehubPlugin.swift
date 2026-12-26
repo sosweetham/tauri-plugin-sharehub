@@ -65,22 +65,16 @@ class SharehubPlugin: Plugin {
     let args = try invoke.parseArgs(ShareFileOptions.self)
     
     DispatchQueue.main.async {
-      // Convert URL string to URL object
-      guard let fileUrl = URL(string: args.url) else {
-        invoke.reject("Invalid file URL")
+      let tempURL: URL
+      do {
+        tempURL = try ShareOutbox.copy(args.url)
+      } catch {
+        invoke.reject(error.localizedDescription)
         return
       }
 
-      let fileManager = FileManager.default
-      let tempDirectory = fileManager.temporaryDirectory
-      let tempPath = tempDirectory.path + "/" + fileUrl.lastPathComponent
-      let tempURL = URL(fileURLWithPath: tempPath)
-      try? fileManager.copyItem(atPath:fileUrl.path , toPath: tempPath)
-
-      var activityItems: [Any] = [tempURL]
-      
       let activityViewController = UIActivityViewController(
-        activityItems: activityItems,
+        activityItems: [tempURL],
         applicationActivities: nil
       )
       
@@ -121,6 +115,37 @@ class SharehubPlugin: Plugin {
   @objc func clearPendingShares(_ invoke: Invoke) {
     ShareInbox.clear()
     invoke.resolve()
+  }
+}
+
+/// Copies of the files being shared out, in the temporary folder.
+enum ShareOutbox {
+  /// Copies a file, given as a `file://` URL or a plain path, and returns the copy. Each one
+  /// gets its own folder: with a shared one, a file that was shared before under the same name
+  /// was still there, and the old contents went out again.
+  static func copy(_ source: String) throws -> URL {
+    let files = FileManager.default
+    let sourceURL =
+      source.hasPrefix("file:") ? URL(string: source) : URL(fileURLWithPath: source)
+    guard let sourceURL = sourceURL, sourceURL.isFileURL else {
+      throw CocoaError(.fileReadInvalidFileName)
+    }
+
+    let outbox = files.temporaryDirectory.appendingPathComponent("sharehub-out", isDirectory: true)
+    let yesterday = Date(timeIntervalSinceNow: -24 * 60 * 60)
+    for old in (try? files.contentsOfDirectory(
+      at: outbox, includingPropertiesForKeys: [.contentModificationDateKey])) ?? []
+    {
+      let date = try? old.resourceValues(forKeys: [.contentModificationDateKey])
+        .contentModificationDate
+      if let date = date, date < yesterday { try? files.removeItem(at: old) }
+    }
+
+    let folder = outbox.appendingPathComponent(UUID().uuidString, isDirectory: true)
+    try files.createDirectory(at: folder, withIntermediateDirectories: true)
+    let copy = folder.appendingPathComponent(sourceURL.lastPathComponent)
+    try files.copyItem(at: sourceURL, to: copy)
+    return copy
   }
 }
 
