@@ -1,13 +1,8 @@
 # Icons
 
-Binary icons are intentionally omitted from this example to keep the repo light.
-`tauri.conf.json` references the standard icon set under this folder.
-
-Generate them once from any square PNG before bundling (`tauri build`):
+The icons are not in the repository. Make them once, from `app-icon.svg`, before the
+first build:
 
 ```sh
-pnpm tauri icon path/to/app-icon.png
+pnpm tauri icon app-icon.svg
 ```
-
-`tauri dev` runs fine without these files; they are only required to bundle a
-release artifact.

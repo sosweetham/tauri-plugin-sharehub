@@ -5,6 +5,7 @@ use tauri::WebviewWindow;
 use tauri::{plugin::PluginApi, AppHandle, Runtime};
 use tokio::sync::oneshot;
 
+use crate::file_path::file_path;
 use crate::models::{RectEdge, ShareFileOptions, SharePayload, SharePosition, ShareTextOptions};
 
 use objc2::{
@@ -163,10 +164,11 @@ impl<R: Runtime> Sharehub<R> {
         url: String,
         options: ShareFileOptions,
     ) -> crate::Result<()> {
+        let path = file_path(&url)?;
         let rx = present_picker(
             window,
             move || {
-                let ns_url = NSURL::fileURLWithPath(&NSString::from_str(&url));
+                let ns_url = NSURL::fileURLWithPath(&NSString::from_str(&path.to_string_lossy()));
                 vec![unsafe { Retained::cast_unchecked(ns_url) }]
             },
             options.position,
@@ -174,21 +176,27 @@ impl<R: Runtime> Sharehub<R> {
 
         rx.await.unwrap_or(Err(crate::Error::ShareCancelled))
     }
+}
 
+// Nothing to wait for here, but `commands.rs` awaits these on every platform. Newer clippy
+// versions use the second name.
+#[allow(unknown_lints, clippy::unused_async, clippy::unused_async_trait_impl)]
+impl<R: Runtime> Sharehub<R> {
     // Receiving shares on macOS would need a macOS share-extension target; until that
     // lands, report an empty queue so a `/share`-style UI degrades gracefully.
-    #[allow(clippy::unused_async)]
     pub async fn get_pending_shares(&self) -> crate::Result<SharePayload> {
         Ok(SharePayload::default())
     }
 
-    #[allow(clippy::unused_async)]
     pub async fn read_shared_item(&self, _id: String) -> crate::Result<Vec<u8>> {
         Err(crate::Error::ItemNotFound)
     }
 
-    #[allow(clippy::unused_async)]
     pub async fn clear_pending_shares(&self) -> crate::Result<()> {
+        Ok(())
+    }
+
+    pub async fn remove_pending_shares(&self, _ids: Vec<String>) -> crate::Result<()> {
         Ok(())
     }
 }

@@ -80,13 +80,18 @@ pub async fn read_shared_item<R: Runtime>(
         .map_err(|e| e.to_string())
 }
 
-/// Clears the pending queue and removes the copied blobs. Call only after the items
-/// have been successfully handled, so a mid-flow crash leaves them for next launch.
+/// Removes the items with these ids from the queue, or all of them without `ids`, and their
+/// copied blobs. Call only after the items have been successfully handled, so a mid-flow
+/// crash leaves them for next launch.
 #[command]
-pub async fn clear_pending_shares<R: Runtime>(app_handle: AppHandle<R>) -> Result<(), String> {
-    app_handle
-        .share()
-        .clear_pending_shares()
-        .await
-        .map_err(|e| e.to_string())
+pub async fn clear_pending_shares<R: Runtime>(
+    app_handle: AppHandle<R>,
+    ids: Option<Vec<String>>,
+) -> Result<(), String> {
+    let share = app_handle.share();
+    match ids {
+        Some(ids) => share.remove_pending_shares(ids).await,
+        None => share.clear_pending_shares().await,
+    }
+    .map_err(|e| e.to_string())
 }

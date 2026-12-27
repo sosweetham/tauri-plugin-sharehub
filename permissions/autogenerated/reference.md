@@ -7,7 +7,8 @@ sharehub features are exposed by default.
 
 It allows access to all share commands: sharing content out
 (`share_text`, `share_file`) and consuming inbound shares
-(`get_pending_shares`, `read_shared_item`, `clear_pending_shares`).
+(`get_pending_shares`, `read_shared_item`, `clear_pending_shares`),
+and listening for shares that arrive while the app is running.
 
 #### This default permission set includes the following:
 
@@ -16,6 +17,8 @@ It allows access to all share commands: sharing content out
 - `allow-get-pending-shares`
 - `allow-read-shared-item`
 - `allow-clear-pending-shares`
+- `allow-register-listener`
+- `allow-remove-listener`
 
 ## Permission Table
 
@@ -100,6 +103,58 @@ Enables the read_shared_item command without any pre-configured scope.
 <td>
 
 Denies the read_shared_item command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`sharehub:allow-register-listener`
+
+</td>
+<td>
+
+Enables the register_listener command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`sharehub:deny-register-listener`
+
+</td>
+<td>
+
+Denies the register_listener command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`sharehub:allow-remove-listener`
+
+</td>
+<td>
+
+Enables the remove_listener command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`sharehub:deny-remove-listener`
+
+</td>
+<td>
+
+Denies the remove_listener command without any pre-configured scope.
 
 </td>
 </tr>

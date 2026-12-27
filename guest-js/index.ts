@@ -103,33 +103,68 @@ export async function readSharedItem(id: string): Promise<ArrayBuffer> {
 }
 
 /**
- * Clears the pending queue and removes the copied blobs. Call only after the items
- * have been successfully handled.
+ * Removes items from the queue, with their copied files. Call it only after they have been
+ * handled.
+ *
+ * Pass the ids of the items you handled, and a share that arrived in the meantime stays:
+ *
+ * ```javascript
+ * await clearPendingShares(items.map((item) => item.id));
+ * ```
+ * @param ids - The items to remove. Everything when left out.
  */
-export async function clearPendingShares(): Promise<void> {
-  await invoke("plugin:sharehub|clear_pending_shares");
+export async function clearPendingShares(ids?: string[]): Promise<void> {
+  await invoke("plugin:sharehub|clear_pending_shares", { ids });
 }
 
 /**
- * Best-effort subscription for shares that arrive while the app is already running.
+ * Calls back with the whole queue when something is shared to the app while it is already
+ * running: at once on Android, and on iOS when the app comes to the front.
  *
- * The **reliable** mechanism is {@link getPendingShares} on launch plus your app's
- * deep-link handler (the share extension / intent opens your app, you navigate to a
- * share screen and call `getPendingShares`). This listener is only a foreground
- * nudge and silently no-ops where the platform has no live channel.
+ * One callback runs at a time. When yours returns a promise, the next one waits for it, so a
+ * callback that ends with {@link clearPendingShares} sees every share once.
+ *
+ * It does not report what arrived before you subscribed, so also call
+ * {@link getPendingShares} on launch. Where nothing can be received (desktop) it does
+ * nothing.
  *
  * @returns an unsubscribe function.
  */
 export async function onShare(
-  cb: (payload: SharePayload) => void,
+  cb: (payload: SharePayload) => void | Promise<void>,
 ): Promise<() => void> {
+  let stopped = false;
+  let running = false;
+  let again = false;
+  let handed = new Set<string>();
+
+  const read = async () => {
+    again = true;
+    if (running) return;
+    running = true;
+    while (again && !stopped) {
+      again = false;
+      try {
+        const payload = await getPendingShares();
+        // Two quick shares can both be in the first read. The second then finds nothing new.
+        const isNew = payload.items.some((item) => !handed.has(item.id));
+        handed = new Set(payload.items.map((item) => item.id));
+        if (isNew && !stopped) await cb(payload);
+      } catch (error) {
+        console.error("sharehub: onShare failed", error);
+      }
+    }
+    running = false;
+  };
+
   try {
     const listener = await addPluginListener(
       "sharehub",
       "received",
-      (payload: SharePayload) => cb(payload),
+      () => void read(),
     );
     return () => {
+      stopped = true;
       void listener.unregister();
     };
   } catch {
