@@ -172,11 +172,14 @@ Group must be on both the host app and the extension entitlements and registered
 Apple Developer account, and the extension's `appScheme` must match your
 `tauri-plugin-deep-link` scheme.
 
-> **Updating from 0.1.3 or older?** Copy
-> [`ShareViewController.swift`](extensions/ios/ShareViewController.swift) and
-> [`Info.plist`](extensions/ios/Info.plist) into your extension again, then put your own
-> `appScheme` and `SharehubAppGroup` back in. The extension is a copy in your app, so updating
-> the plugin does not change it, and some of the iOS fixes in 0.1.4 are in these two files.
+> **Updating from 0.1.3 or older?** The extension is a copy in your app, so updating the plugin
+> does not change it, and some of the iOS fixes in 0.1.4 are in its files:
+>
+> - Copy [`ShareViewController.swift`](extensions/ios/ShareViewController.swift) again, and put
+>   back your `appScheme` and anything else you changed.
+> - In your `Info.plist`, add `CFBundleExecutable`, `CFBundleName` and
+>   `NSExtensionActivationSupportsMovieWithMaxCount` as they are in
+>   [this one](extensions/ios/Info.plist). Your own settings stay as they are.
 
 On **Android**, add an `ACTION_SEND` / `ACTION_SEND_MULTIPLE` intent filter to your main
 activity in `src-tauri/gen/android/app/src/main/AndroidManifest.xml` so the system lists
