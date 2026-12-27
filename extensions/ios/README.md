@@ -73,7 +73,11 @@ the whole setup step by step.
    `your.bundle.id.share`.
 
 > The file is a copy, so it does not change when you update the plugin. After an update,
-> compare it with the version here and take over what is new.
+> compare it with the version here and take over what is new. For 0.1.4, copy
+> `ShareViewController.swift` again and put back what you changed, such as `appScheme`. In your
+> `Info.plist`, add `CFBundleExecutable`, `CFBundleName` and
+> `NSExtensionActivationSupportsMovieWithMaxCount`, and keep your own settings. From 0.1.2 or
+> older, also add `SharehubAppGroup` (step 2).
 
 > Re-running `tauri ios init` regenerates `project.yml` and drops the extra target —
 > keep the `project.yml` diff handy and re-apply it (there is no script that re-injects
