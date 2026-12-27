@@ -3,6 +3,7 @@ use std::sync::mpsc;
 use serde::de::DeserializeOwned;
 use tauri::{plugin::PluginApi, AppHandle, Runtime, WebviewWindow};
 
+use crate::file_path::file_path;
 use crate::models::{ShareFileOptions, SharePayload, ShareTextOptions};
 use crate::Error;
 
@@ -128,9 +129,13 @@ impl<R: Runtime> Sharehub<R> {
 
         tokio::task::spawn_blocking(move || -> crate::Result<()> {
             init_apartment();
-            let hwnd = window
-                .hwnd()
-                .map_err(|e| Error::WindowsApi(e.to_string()))?;
+            // Tauri may use another version of the `windows` crate, whose HWND is another type.
+            let hwnd = HWND(
+                window
+                    .hwnd()
+                    .map_err(|e| Error::WindowsApi(e.to_string()))?
+                    .0,
+            );
             let content = HSTRING::from(text);
             let app_name = HSTRING::from(app_name);
 
@@ -153,14 +158,19 @@ impl<R: Runtime> Sharehub<R> {
         url: String,
         options: ShareFileOptions,
     ) -> crate::Result<()> {
+        let path = file_path(&url)?;
         let app_name = self.app.package_info().name.clone();
 
         tokio::task::spawn_blocking(move || -> crate::Result<()> {
             init_apartment();
-            let hwnd = window
-                .hwnd()
-                .map_err(|e| Error::WindowsApi(e.to_string()))?;
-            let path = HSTRING::from(url);
+            // Tauri may use another version of the `windows` crate, whose HWND is another type.
+            let hwnd = HWND(
+                window
+                    .hwnd()
+                    .map_err(|e| Error::WindowsApi(e.to_string()))?
+                    .0,
+            );
+            let path = HSTRING::from(path.as_os_str());
             let title = HSTRING::from(options.title.as_deref().unwrap_or(&app_name));
 
             present_share_ui(hwnd, move |data| {
@@ -179,21 +189,27 @@ impl<R: Runtime> Sharehub<R> {
         .await
         .map_err(|e| Error::WindowsApi(format!("blocking task: {e}")))?
     }
+}
 
+// Nothing to wait for here, but `commands.rs` awaits these on every platform. Newer clippy
+// versions use the second name.
+#[allow(unknown_lints, clippy::unused_async, clippy::unused_async_trait_impl)]
+impl<R: Runtime> Sharehub<R> {
     // Windows has no in-app share-target equivalent we support yet: report an empty
     // queue so a `/share`-style UI degrades gracefully.
-    #[allow(clippy::unused_async)]
     pub async fn get_pending_shares(&self) -> crate::Result<SharePayload> {
         Ok(SharePayload::default())
     }
 
-    #[allow(clippy::unused_async)]
     pub async fn read_shared_item(&self, _id: String) -> crate::Result<Vec<u8>> {
         Err(crate::Error::ItemNotFound)
     }
 
-    #[allow(clippy::unused_async)]
     pub async fn clear_pending_shares(&self) -> crate::Result<()> {
+        Ok(())
+    }
+
+    pub async fn remove_pending_shares(&self, _ids: Vec<String>) -> crate::Result<()> {
         Ok(())
     }
 }

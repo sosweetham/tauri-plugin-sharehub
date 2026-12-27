@@ -32,6 +32,7 @@ pub fn init<R: Runtime, C: DeserializeOwned>(
     Ok(Sharehub {
         handle,
         paths: Mutex::new(HashMap::new()),
+        queue: tokio::sync::Mutex::new(()),
     })
 }
 
@@ -43,6 +44,9 @@ pub struct Sharehub<R: Runtime> {
     /// `get_pending_shares`; read by `read_shared_item`. The path never crosses the
     /// JS bridge, keeping the file location behind the Rust trust boundary.
     paths: Mutex<HashMap<String, PathBuf>>,
+    /// Held during a call that reads or changes the queue, until `paths` agrees with it.
+    /// Otherwise a slow read could put back the path of an item that was just removed.
+    queue: tokio::sync::Mutex<()>,
 }
 
 impl<R: Runtime> Sharehub<R> {
@@ -71,6 +75,7 @@ impl<R: Runtime> Sharehub<R> {
     }
 
     pub async fn get_pending_shares(&self) -> crate::Result<SharePayload> {
+        let _queue = self.queue.lock().await;
         let raw: RawSharePayload = self
             .handle
             .run_mobile_plugin_async("getPendingShares", serde_json::json!({}))
@@ -108,6 +113,7 @@ impl<R: Runtime> Sharehub<R> {
     }
 
     pub async fn clear_pending_shares(&self) -> crate::Result<()> {
+        let _queue = self.queue.lock().await;
         let _: () = self
             .handle
             .run_mobile_plugin_async("clearPendingShares", serde_json::json!({}))
@@ -116,6 +122,20 @@ impl<R: Runtime> Sharehub<R> {
             .lock()
             .expect("sharehub path map poisoned")
             .clear();
+        Ok(())
+    }
+
+    /// Removes only the items with these ids, so one that arrived in the meantime stays.
+    pub async fn remove_pending_shares(&self, ids: Vec<String>) -> crate::Result<()> {
+        let _queue = self.queue.lock().await;
+        let _: () = self
+            .handle
+            .run_mobile_plugin_async("clearPendingShares", serde_json::json!({ "ids": ids }))
+            .await?;
+        self.paths
+            .lock()
+            .expect("sharehub path map poisoned")
+            .retain(|id, _| !ids.contains(id));
         Ok(())
     }
 

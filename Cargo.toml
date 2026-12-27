@@ -13,6 +13,8 @@ keywords = ["tauri", "tauri-plugin", "share", "share-target", "ios"]
 categories = ["api-bindings"]
 exclude = [
   "/examples",
+  "/media",
+  "/tests",
   "/dist-js",
   "/guest-js",
   "/node_modules",

@@ -1,137 +1,90 @@
-# tauri-plugin-sharehub — example app
+# tauri-plugin-sharehub: example app
 
-A minimal, hand-authored Tauri v2 app that exercises the whole plugin surface:
+A small Tauri v2 app that uses the whole plugin:
 
-- **Share out** — `shareText`, `shareFile` open the native share sheet.
-- **Receive in** — the app is a share **target**: `getPendingShares`,
-  `readSharedItem`, `clearPendingShares`, plus the `onShare` foreground listener.
+- **Send** opens the share sheet with a text, a picture or a file.
+- **Received** lists what other apps shared to this one, with a preview of pictures.
+- **Log** shows every call and its result.
 
-It depends on the plugin by path (Rust) and `file:../..` (JS), so it always tracks
-the local source — no published release required.
+It depends on the plugin by path (Rust) and `link:../..` (JS), so it always tracks the local
+source.
 
 ## Run
 
-From the repository root (builds the JS bindings, then the example):
+Build the JS bindings in the repository root first, then make the icons and start the
+example:
 
 ```sh
-pnpm install
-pnpm --filter tauri-plugin-sharehub-example tauri dev
-```
-
-Or from inside this folder:
-
-```sh
+pnpm install && pnpm build
 cd examples/tauri-app
 pnpm install
+pnpm tauri icon app-icon.svg
 pnpm tauri dev          # desktop
-pnpm tauri ios dev      # iOS (simulator or device)
-pnpm tauri android dev  # Android
 ```
 
-> The Rust `Cargo.toml` points at `../../..` and the JS `package.json` at
-> `file:../..`, so install/build from this example resolve the local plugin.
+For a phone or a simulator, run `init` once, set up receiving as described below, and then
+start the app. On iOS:
 
-## What you can try
-
-- **Share text / Share file** open the OS share sheet. On desktop Linux these are
-  no-ops; the file path is a placeholder, so on desktop you'll see a graceful error
-  in the on-screen log (that's expected — point `shareFile` at a real file on device).
-- **Refresh pending** calls `getPendingShares()` and lists each item (`kind` +
-  name/text). Desktop reports an empty queue.
-- **Read first item** calls `readSharedItem(id)` for the first image/file item and
-  prints its byte length.
-- **Clear** empties the queue (`clearPendingShares()`).
-
-## Receiving shares (the inbound half)
-
-The reliable inbound flow is: another app shares → the OS opens this app at
-`sharehub-example://share` → the deep-link handler in
-[`src-tauri/src/lib.rs`](src-tauri/src/lib.rs) drains the queue (and prints it to the
-console) → the UI calls `getPendingShares()` / `readSharedItem()` /
-`clearPendingShares()`.
-
-The custom scheme is `sharehub-example`. It is registered for **desktop** in
-`tauri.conf.json` under `plugins.deep-link.desktop.schemes`. Mobile platforms need
-the platform-native registration below.
-
-### iOS
-
-iOS only delivers system shares to a **Share Extension** target, which must live in
-*your* app (it can't ship inside the plugin). Copy the template from
-[`extensions/ios/`](../../extensions/ios/) into the generated Xcode project and follow
-its README:
-
-1. Add an `app-extension` target in `gen/apple/project.yml` using
-   `ShareViewController.swift`, `Info.plist`, and `ShareExt.entitlements`.
-2. Put the **same** App Group on both the host app and the extension.
-3. Set `appScheme` in `ShareViewController.swift` to `sharehub-example`.
-
-Also register the custom scheme on the host app so the deep link resolves — add to
-the generated `gen/apple/<app>_iOS/Info.plist`:
-
-```xml
-<key>CFBundleURLTypes</key>
-<array>
-  <dict>
-    <key>CFBundleURLSchemes</key>
-    <array>
-      <string>sharehub-example</string>
-    </array>
-  </dict>
-</array>
+```sh
+pnpm tauri ios init
+pnpm tauri ios dev
 ```
 
-### Android
+On Android:
 
-The plugin copies `ACTION_SEND` / `ACTION_SEND_MULTIPLE` streams into `filesDir`.
-Make the app a share target **and** handle the `sharehub-example://share` deep link by
-adding intent-filters to the main activity in the generated
-`gen/android/app/src/main/AndroidManifest.xml`:
+```sh
+pnpm tauri android init
+pnpm tauri android dev
+```
+
+On Linux the share-out calls reject. On every desktop the received list stays empty.
+
+## Receiving on iOS
+
+iOS only delivers shares to a **Share Extension** target, which must live in *your* app.
+Follow [`extensions/ios/`](../../extensions/ios/) or the
+[guide on the docs site](https://www.kodski.com/docs/sharehub/receive-ios) with these names:
+
+| | |
+| --- | --- |
+| App Group | `group.com.sosweetham.sharehub.example` |
+| Extension's bundle id | `com.sosweetham.sharehub.example.share` |
+| `appScheme` | `sharehub-example` |
+
+The scheme is already in `tauri.conf.json` under `plugins.deep-link`, and the build writes it
+into the app's `Info.plist`.
+
+## Receiving on Android
+
+Add these to the main activity in the generated
+`src-tauri/gen/android/app/src/main/AndroidManifest.xml`:
 
 ```xml
-<!-- Receive shares from other apps (share target). -->
 <intent-filter>
   <action android:name="android.intent.action.SEND" />
   <category android:name="android.intent.category.DEFAULT" />
-  <data android:mimeType="text/*" />
-  <data android:mimeType="image/*" />
-  <data android:mimeType="application/*" />
+  <data android:mimeType="*/*" />
 </intent-filter>
 <intent-filter>
   <action android:name="android.intent.action.SEND_MULTIPLE" />
   <category android:name="android.intent.category.DEFAULT" />
-  <data android:mimeType="image/*" />
-  <data android:mimeType="application/*" />
-</intent-filter>
-
-<!-- Custom-scheme deep link the plugin opens after copying the streams. -->
-<intent-filter android:autoVerify="false">
-  <action android:name="android.intent.action.VIEW" />
-  <category android:name="android.intent.category.DEFAULT" />
-  <category android:name="android.intent.category.BROWSABLE" />
-  <data android:scheme="sharehub-example" android:host="share" />
+  <data android:mimeType="*/*" />
 </intent-filter>
 ```
+
+The share itself opens the app, so no deep link is involved.
 
 ## Files
 
 ```
 examples/tauri-app/
-├── index.html              # buttons + list + log
-├── package.json            # @sosweetham/tauri-plugin-sharehub-api: file:../..
-├── tsconfig.json
-├── tsconfig.node.json
-├── vite.config.ts
+├── index.html              # the page
+├── app-icon.svg            # source of the icons, see Run
 ├── src/
-│   ├── main.ts             # wires every plugin command to a button
+│   ├── main.ts             # wires every plugin command to the page
 │   └── styles.css
 └── src-tauri/
-    ├── Cargo.toml          # tauri-plugin-sharehub = { path = "../../.." }
-    ├── build.rs
     ├── tauri.conf.json     # deep-link scheme: sharehub-example
     ├── capabilities/default.json
-    ├── icons/              # reference only (see icons/README.md)
-    └── src/
-        ├── lib.rs          # registers both plugins + prints pending shares on deep link
-        └── main.rs
+    └── src/lib.rs          # registers both plugins, saves the sample files
 ```

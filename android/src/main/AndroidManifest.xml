@@ -10,5 +10,10 @@
                 android:name="android.support.FILE_PROVIDER_PATHS"
                 android:resource="@xml/file_paths" />
         </provider>
+        <!-- Runs code when the process starts, see SharehubStart.kt. -->
+        <provider
+            android:name="app.tauri.sharehub.SharehubStart"
+            android:authorities="${applicationId}.sharehub-start"
+            android:exported="false" />
     </application>
 </manifest>

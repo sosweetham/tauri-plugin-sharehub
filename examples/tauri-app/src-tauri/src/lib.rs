@@ -1,10 +1,31 @@
-use tauri::Runtime;
+use tauri::{Manager, Runtime, Url};
 use tauri_plugin_deep_link::DeepLinkExt;
 use tauri_plugin_sharehub::SharehubExt;
 
-/// Fetch and print whatever the OS handed us as a share target. The reliable inbound
-/// path is exactly this: the share extension / Android intent opens
-/// `<scheme>://share`, the deep-link handler fires, and we drain the pending queue.
+/// Writes bytes to a file in the app's cache folder and returns its `file://` URL, which is
+/// what `shareFile` wants.
+#[tauri::command]
+fn save_sample<R: Runtime>(
+    app: tauri::AppHandle<R>,
+    name: String,
+    bytes: Vec<u8>,
+) -> Result<String, String> {
+    // The name comes from the page, so it must not lead out of the folder.
+    if std::path::Path::new(&name).file_name() != Some(name.as_ref()) {
+        return Err(format!("not a file name: {name}"));
+    }
+    let dir = app.path().app_cache_dir().map_err(|e| e.to_string())?;
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let path = dir.join(name);
+    std::fs::write(&path, bytes).map_err(|e| e.to_string())?;
+    Url::from_file_path(&path)
+        .map(String::from)
+        .map_err(|()| format!("{} is not an absolute path", path.display()))
+}
+
+/// Fetch and print whatever the OS handed us as a share target. On iOS the
+/// Share Extension opens `<scheme>://share`, the deep-link handler fires, and this reads the
+/// queue. On Android the share itself opens the app, without a deep link.
 fn report_pending_shares<R: Runtime>(app: tauri::AppHandle<R>) {
     tauri::async_runtime::spawn(async move {
         match app.share().get_pending_shares().await {
@@ -30,6 +51,7 @@ pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_deep_link::init())
         .plugin(tauri_plugin_sharehub::init())
+        .invoke_handler(tauri::generate_handler![save_sample])
         .setup(|app| {
             // On desktop, register the configured custom scheme at runtime so
             // `<scheme>://share` reaches a running instance during development.

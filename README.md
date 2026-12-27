@@ -8,6 +8,13 @@ Bidirectional native sharing for [Tauri 2](https://tauri.app) apps: share text a
 files **out** to other apps, and receive text, links, images, and files shared **in**
 from other apps as a share target.
 
+**Documentation:** [kodski.com/docs/sharehub](https://www.kodski.com/docs/sharehub)
+
+| | iOS | Android |
+| --- | --- | --- |
+| Three pictures shared to the example app | <img src="https://raw.githubusercontent.com/sosweetham/tauri-plugin-sharehub/main/media/pick-ios.webp" width="240" alt="The iOS share sheet offers Sharehub for three pictures"> | <img src="https://raw.githubusercontent.com/sosweetham/tauri-plugin-sharehub/main/media/pick-android.webp" width="240" alt="The Android share sheet offers Sharehub for three pictures"> |
+| What the app received | <img src="https://raw.githubusercontent.com/sosweetham/tauri-plugin-sharehub/main/media/received-ios.webp" width="240" alt="The received pictures and a link on iOS"> | <img src="https://raw.githubusercontent.com/sosweetham/tauri-plugin-sharehub/main/media/received-android.webp" width="240" alt="The received pictures and a link on Android"> |
+
 ## Bidirectional
 
 Most share plugins only push content out. `sharehub` does both:
@@ -31,8 +38,8 @@ Most share plugins only push content out. `sharehub` does both:
 | Receive shares (IN) | yes | yes   | no    | no      | no    |
 
 Desktop receive is a graceful no-op: `getPendingShares()` resolves to an empty list
-rather than throwing, so the same code runs everywhere. On Linux the share-out calls
-are no-ops.
+rather than throwing, so the same code runs everywhere. On Linux `shareText()` and
+`shareFile()` reject, because there is no common share dialog.
 
 ## Install
 
@@ -69,7 +76,8 @@ Grant the default permission set in your capability file, e.g.
 ```
 
 `sharehub:default` allows every command: `share_text`, `share_file`,
-`get_pending_shares`, `read_shared_item`, and `clear_pending_shares`.
+`get_pending_shares`, `read_shared_item`, `clear_pending_shares`, and the listener behind
+`onShare()`.
 
 ## Usage: share OUT
 
@@ -77,7 +85,7 @@ Grant the default permission set in your capability file, e.g.
 import { shareText, shareFile } from "@sosweetham/tauri-plugin-sharehub-api";
 
 // Share plain text.
-await shareText("Pendi is great!");
+await shareText("Sunday hike: meet at the north gate at 9");
 
 // Share a file by file:// URL.
 await shareFile("file:///path/to/document.pdf", {
@@ -91,11 +99,17 @@ await shareText("Hello!", {
 });
 ```
 
+Both calls reject with `Share cancelled` when the sheet is closed without sharing.
+
 ## Usage: share IN
 
+> `onShare()` and `clearPendingShares(ids)` need a version newer than 0.1.3. In 0.1.3 `onShare()`
+> never fires, and `clearPendingShares()` takes no ids and clears everything.
+
 Your app receives shares by reading a queue. The reliable mechanism is to call
-`getPendingShares()` on launch and from your deep-link handler, then read bytes for the
-items you care about and clear the queue once handled.
+`getPendingShares()` on launch and again from `onShare()`, then read bytes for the items
+you care about and clear them once handled. Do this one run after the other. Two runs at the
+same time would both see the same items.
 
 ```ts
 import {
@@ -105,7 +119,7 @@ import {
   onShare,
 } from "@sosweetham/tauri-plugin-sharehub-api";
 
-async function consumeShares() {
+async function handleShares() {
   const { items } = await getPendingShares();
   if (items.length === 0) return;
 
@@ -116,23 +130,31 @@ async function consumeShares() {
       // image / file: pull the bytes lazily and wrap them in a File.
       const buf = await readSharedItem(item.id);
       const file = new File([buf], item.name ?? "shared", {
-        type: item.mimeType,
+        type: item.mimeType ?? "",
       });
       // ...upload or process `file`
     }
   }
 
   // Only clear once everything has been handled successfully. A mid-flow
-  // crash leaves the share for the next launch.
-  await clearPendingShares();
+  // crash leaves the share for the next launch. With the ids, a share that
+  // arrived in the meantime stays in the queue.
+  await clearPendingShares(items.map((item) => item.id));
 }
 
-// Best-effort: fires when a share arrives while the app is already running.
-// Silently no-ops where the platform has no live channel, so treat it as a
-// nudge on top of the launch-time `getPendingShares()` path, not a replacement.
-const unsubscribe = await onShare(() => {
-  void consumeShares();
-});
+// Each run waits for the one before it.
+let lastRun = Promise.resolve();
+function consumeShares() {
+  lastRun = lastRun.then(handleShares).catch(console.error);
+  return lastRun;
+}
+
+// Fires when a share arrives while the app is already running. It does nothing on
+// desktop, where nothing can be received. Subscribe first, so that nothing falls in between.
+const unsubscribe = await onShare(consumeShares);
+
+// On launch: what arrived while the app was closed.
+await consumeShares();
 ```
 
 ### Deep-link + App Group model
@@ -168,7 +190,8 @@ your app as a share target, for example:
 ```
 
 The plugin copies the incoming streams into the app's files directory and exposes them
-through the same `getPendingShares()` / `readSharedItem()` API.
+through the same `getPendingShares()` / `readSharedItem()` API. Android needs no deep link:
+the share itself opens your app.
 
 ## Type generation
 

@@ -3,3 +3,7 @@ dist/
 src-tauri/target/
 src-tauri/gen/
 .DS_Store
+pnpm-lock.yaml
+src-tauri/Cargo.lock
+src-tauri/icons/*
+!src-tauri/icons/README.md

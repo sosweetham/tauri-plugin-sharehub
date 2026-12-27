@@ -2,8 +2,8 @@
 //  ShareViewController.swift  (tauri-plugin-sharehub — iOS Share Extension template)
 //
 //  Copy this into your app's Share Extension target. It accepts text / links /
-//  images / files, copies each blob into the shared App Group container under
-//  `sharehub/`, writes/append a `manifest.json`, then trampolines into your app via
+//  images / files, puts a copy of each blob into the shared App Group container under
+//  `sharehub/`, adds it to `manifest.json` there, then trampolines into your app via
 //  its custom URL scheme (`<scheme>://share`). Your app reads the queue with
 //  `getPendingShares()` and the bytes with `readSharedItem(id)`.
 //
@@ -16,6 +16,7 @@
 
 import Foundation
 import UIKit
+import UniformTypeIdentifiers
 
 class ShareViewController: UIViewController {
 
@@ -25,8 +26,9 @@ class ShareViewController: UIViewController {
 
   private let dirName = "sharehub"
   private let manifestName = "manifest.json"
+  private let lockName = "sharehub.lock"
 
-  // Common UTI identifiers (raw strings keep this iOS 13+ safe, no UTType gating).
+  // Common UTI identifiers.
   private let kImage = "public.image"
   private let kFileURL = "public.file-url"
   private let kURL = "public.url"
@@ -57,60 +59,62 @@ class ShareViewController: UIViewController {
     Bundle.main.object(forInfoDictionaryKey: "SharehubAppGroup") as? String
   }
 
-  private func sharesDir() -> URL? {
-    guard let group = appGroupIdentifier(),
-      let container = FileManager.default.containerURL(
-        forSecurityApplicationGroupIdentifier: group)
-    else { return nil }
-    let dir = container.appendingPathComponent(dirName, isDirectory: true)
-    try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-    return dir
+  private func container() -> URL? {
+    guard let group = appGroupIdentifier() else { return nil }
+    return FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: group)
   }
 
   // MARK: - Pipeline
 
   private func process() {
-    guard let dir = sharesDir() else { return finish() }
+    guard let container = container() else {
+      NSLog("[sharehub] no App Group container: check SharehubAppGroup and the entitlements")
+      return finish()
+    }
 
     let providers =
       (extensionContext?.inputItems as? [NSExtensionItem])?
       .flatMap { $0.attachments ?? [] } ?? []
 
-    var collected: [[String: Any]] = []
+    // By position, because the items finish loading in any order.
+    var collected: [Int: [String: Any]] = [:]
     let lock = NSLock()
     let group = DispatchGroup()
 
-    for provider in providers {
+    for (index, provider) in providers.enumerated() {
       group.enter()
-      handle(provider, dir: dir) { item in
+      handle(provider) { item in
         if let item = item {
           lock.lock()
-          collected.append(item)
+          collected[index] = item
           lock.unlock()
         }
         group.leave()
       }
     }
 
-    group.notify(queue: .main) {
-      self.appendManifest(collected, dir: dir)
-      self.openApp()
-      DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { self.finish() }
+    // Not on the main queue, because this may have to wait for the app.
+    group.notify(queue: .global(qos: .userInitiated)) {
+      self.enqueue(collected.sorted { $0.key < $1.key }.map { $0.value }, in: container)
+      DispatchQueue.main.async {
+        self.openApp()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { self.finish() }
+      }
     }
   }
 
   private func handle(
-    _ provider: NSItemProvider, dir: URL, completion: @escaping ([String: Any]?) -> Void
+    _ provider: NSItemProvider, completion: @escaping ([String: Any]?) -> Void
   ) {
     if provider.hasItemConformingToTypeIdentifier(kImage) {
       provider.loadItem(forTypeIdentifier: kImage, options: nil) { item, _ in
-        completion(self.copyBlob(item, dir: dir, kind: "image"))
+        completion(self.copyBlob(item, type: self.type(of: provider, .image), kind: "image"))
       }
       return
     }
     if provider.hasItemConformingToTypeIdentifier(kFileURL) {
       provider.loadItem(forTypeIdentifier: kFileURL, options: nil) { item, _ in
-        completion(self.copyBlob(item, dir: dir, kind: "file"))
+        completion(self.copyBlob(item, type: nil, kind: "file"))
       }
       return
     }
@@ -136,7 +140,20 @@ class ShareViewController: UIViewController {
       }
       return
     }
+    // Videos from Photos, and apps that hand over a document without a file URL.
+    if let type = type(of: provider, .data) {
+      provider.loadFileRepresentation(forTypeIdentifier: type.identifier) { url, _ in
+        completion(self.copyBlob(url, type: type, kind: "file"))
+      }
+      return
+    }
     completion(nil)
+  }
+
+  /// The provider's own type of a kind, such as `public.png` for `.image`.
+  private func type(of provider: NSItemProvider, _ kind: UTType) -> UTType? {
+    provider.registeredTypeIdentifiers.lazy.compactMap { UTType($0) }
+      .first { $0.conforms(to: kind) }
   }
 
   // MARK: - Item builders
@@ -151,52 +168,60 @@ class ShareViewController: UIViewController {
     return item
   }
 
-  /// Copies an image/file provider payload (URL / Data / UIImage) into the App Group.
-  private func copyBlob(_ item: Any?, dir: URL, kind: String) -> [String: Any]? {
+  /// Copies an image/file provider payload (URL / Data / UIImage) into this extension's own
+  /// temporary folder. `enqueue` moves it on.
+  private func copyBlob(_ item: Any?, type: UTType?, kind: String) -> [String: Any]? {
     let id = UUID().uuidString
 
-    func write(_ data: Data, name: String, mime: String) -> [String: Any] {
+    func save(name: String, type: UTType?, write: (URL) throws -> Void) -> [String: Any]? {
       let ext = (name as NSString).pathExtension
       let file = ext.isEmpty ? id : "\(id).\(ext)"
-      let dest = dir.appendingPathComponent(file)
-      try? data.write(to: dest)
-      return [
-        "id": id, "kind": kind, "name": name, "mimeType": mime,
-        "size": (try? dest.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? data.count,
-        "file": file,
+      let dest = FileManager.default.temporaryDirectory.appendingPathComponent(file)
+      guard (try? write(dest)) != nil else { return nil }
+      var saved: [String: Any] = [
+        "id": id, "kind": kind, "name": name, "file": file,
+        "mimeType": type?.preferredMIMEType ?? "application/octet-stream",
       ]
+      if let size = try? dest.resourceValues(forKeys: [.fileSizeKey]).fileSize {
+        saved["size"] = size
+      }
+      return saved
     }
 
     if let url = item as? URL ?? (item as? NSURL) as URL? {
-      guard let data = try? Data(contentsOf: url) else { return nil }
-      return write(data, name: url.lastPathComponent, mime: mimeForExtension(url.pathExtension))
+      // A folder has no bytes for readSharedItem to return.
+      if (try? url.resourceValues(forKeys: [.isDirectoryKey]))?.isDirectory == true {
+        NSLog("[sharehub] skipped a folder")
+        return nil
+      }
+      // Copy the file, do not load it: iOS ends an extension that uses much memory, and one
+      // video is enough for that.
+      return save(
+        name: url.lastPathComponent, type: UTType(filenameExtension: url.pathExtension) ?? type
+      ) { try FileManager.default.copyItem(at: url, to: $0) }
     }
     if let image = item as? UIImage, let data = image.jpegData(compressionQuality: 0.95) {
-      return write(data, name: "\(id).jpg", mime: "image/jpeg")
+      return save(name: "\(id).jpg", type: .jpeg) { try data.write(to: $0) }
     }
     if let data = item as? Data {
-      return write(data, name: id, mime: "application/octet-stream")
+      let ext = type?.preferredFilenameExtension
+      return save(name: ext.map { "\(id).\($0)" } ?? id, type: type) { try data.write(to: $0) }
     }
     return nil
   }
 
-  private func mimeForExtension(_ ext: String) -> String {
-    switch ext.lowercased() {
-    case "jpg", "jpeg": return "image/jpeg"
-    case "png": return "image/png"
-    case "gif": return "image/gif"
-    case "webp": return "image/webp"
-    case "heic": return "image/heic"
-    case "pdf": return "application/pdf"
-    case "txt": return "text/plain"
-    default: return "application/octet-stream"
-    }
-  }
+  // MARK: - Queue
 
-  // MARK: - Manifest
-
-  private func appendManifest(_ newItems: [[String: Any]], dir: URL) {
+  /// Moves the copies into the App Group and adds the items to the manifest, while the app
+  /// keeps off both.
+  private func enqueue(_ newItems: [[String: Any]], in container: URL) {
     guard !newItems.isEmpty else { return }
+    let files = FileManager.default
+    let lock = lockQueue(in: container)
+    defer { if lock >= 0 { close(lock) } }  // This also unlocks it.
+
+    let dir = container.appendingPathComponent(dirName, isDirectory: true)
+    try? files.createDirectory(at: dir, withIntermediateDirectories: true)
     let manifestURL = dir.appendingPathComponent(manifestName)
     var items: [[String: Any]] = []
     if let data = try? Data(contentsOf: manifestURL),
@@ -205,10 +230,27 @@ class ShareViewController: UIViewController {
     {
       items = existing
     }
-    items.append(contentsOf: newItems)
-    if let data = try? JSONSerialization.data(withJSONObject: ["items": items]) {
-      try? data.write(to: manifestURL)
+    for item in newItems {
+      if let file = item["file"] as? String {
+        let copy = files.temporaryDirectory.appendingPathComponent(file)
+        guard (try? files.moveItem(at: copy, to: dir.appendingPathComponent(file))) != nil
+        else { continue }
+      }
+      items.append(item)
     }
+    if let data = try? JSONSerialization.data(withJSONObject: ["items": items]) {
+      try? data.write(to: manifestURL, options: .atomic)
+    }
+  }
+
+  /// The plugin takes the same lock when the app clears items. It holds it for a moment only,
+  /// so after two seconds go on without it: that is better than losing the share.
+  private func lockQueue(in container: URL) -> Int32 {
+    let lock = open(container.appendingPathComponent(lockName).path, O_CREAT | O_RDWR, 0o600)
+    guard lock >= 0 else { return lock }
+    let deadline = Date(timeIntervalSinceNow: 2)
+    while flock(lock, LOCK_EX | LOCK_NB) != 0 && Date() < deadline { usleep(20_000) }
+    return lock
   }
 
   // MARK: - Trampoline
