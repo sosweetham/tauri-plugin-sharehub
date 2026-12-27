@@ -180,6 +180,8 @@ Apple Developer account, and the extension's `appScheme` must match your
 > - In your `Info.plist`, add `CFBundleExecutable`, `CFBundleName` and
 >   `NSExtensionActivationSupportsMovieWithMaxCount` as they are in
 >   [this one](extensions/ios/Info.plist). Your own settings stay as they are.
+> - From 0.1.2 or older, also add `SharehubAppGroup` there, with the id of your App Group. The
+>   extension cannot save a share without it.
 
 On **Android**, add an `ACTION_SEND` / `ACTION_SEND_MULTIPLE` intent filter to your main
 activity in `src-tauri/gen/android/app/src/main/AndroidManifest.xml` so the system lists

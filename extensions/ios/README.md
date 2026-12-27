@@ -76,7 +76,8 @@ the whole setup step by step.
 > compare it with the version here and take over what is new. For 0.1.4, copy
 > `ShareViewController.swift` again and put back what you changed, such as `appScheme`. In your
 > `Info.plist`, add `CFBundleExecutable`, `CFBundleName` and
-> `NSExtensionActivationSupportsMovieWithMaxCount`, and keep your own settings.
+> `NSExtensionActivationSupportsMovieWithMaxCount`, and keep your own settings. From 0.1.2 or
+> older, also add `SharehubAppGroup` (step 2).
 
 > Re-running `tauri ios init` regenerates `project.yml` and drops the extra target —
 > keep the `project.yml` diff handy and re-apply it (there is no script that re-injects
